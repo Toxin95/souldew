@@ -88,3 +88,13 @@ test('the hack detail view lets the player pick among the versions (not just the
   assert.match(detail, /versions\.length > 1/);
   assert.doesNotMatch(detail, /patches\?\.find\(\(p\) => p\.hackId === id\)/);
 });
+
+// Discord help (3.3.1, Boundless Black 2 v1.0.9 "Already patched – recognised by its checksum"): the hack's page had no
+// "Save as file" box for a ROM that was patched before it was added – so no "Import a save file …" either.
+test('the hack detail view offers the save import for an already-patched ROM too', () => {
+  const view = readFileSync(new URL('../web/views/library.mjs', import.meta.url), 'utf8');
+  const detail = view.slice(view.indexOf('function HackDetail'), view.indexOf('function RomDetail'));
+  assert.match(detail, /useSoloSave\(saveKey\)/);
+  assert.match(detail, /saveKey = canPatch \? `\$\{baseRom\.id\}\|\$\{patch\.id\}` : ready \? ready\.id : null/);
+  assert.match(detail, /\$\{ready && html`<\$\{ExportFiles\} save=\$\{save\} saveId=\$\{ready\.id\} system=\$\{h\.system\}/);
+});

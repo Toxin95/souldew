@@ -828,7 +828,9 @@ function HackDetail({ id, onClose, openGame }) {
   // Only offer the patched game when the patch goes with the base ROM (otherwise patching fails) – the same rule as the
   // new-run wizard's hack picker
   const canPatch = !!(patch && baseRom && patchFits(patch, baseRom, cat));
-  const save = useSoloSave(canPatch ? `${baseRom.id}|${patch.id}` : null);
+  // (an already-patched ROM keeps its save under its own library id, like any other ROM – ticket: no "Import a save file …")
+  const saveKey = canPatch ? `${baseRom.id}|${patch.id}` : ready ? ready.id : null;
+  const save = useSoloSave(saveKey);
   if (!h) return null;
   const base = cat.games.find((g) => g.id === h.baseGameId);
   return html`<${Modal} open=${true} wide onClose=${onClose} title=${h.name}>
@@ -876,6 +878,10 @@ function HackDetail({ id, onClose, openGame }) {
           },
           { href: libDownload({ patchId: patch.id }), label: t('lib.exportPatch', 'Save patch'), title: patch.name },
           canPatch && saveLink(`${baseRom.id}|${patch.id}`, save),
+        ]} />`}
+        ${ready && html`<${ExportFiles} save=${save} saveId=${ready.id} system=${h.system} label=${h.name} links=${[
+          { href: libDownload({ id: ready.id }), label: t('lib.exportRom', 'Save ROM'), title: ready.name },
+          saveLink(ready.id, save, h.system),
         ]} />`}
       </div>
     </div>
