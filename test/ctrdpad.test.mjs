@@ -95,7 +95,7 @@ test('Circle Pad keys go through the same conflict handling as every key (taken 
 
 test('the 3DS player: Circle Pad keys from the settings, the D-pad per game (shared/data/addresses.json gen); Settings and Help show them in all five languages', () => {
   const src = read('web/lib/ctrplayer.mjs');
-  assert.match(src, /import \{ CTR_BIT, ctrInput, dpadTilts \} from '\/shared\/ctrinput\.mjs';/);
+  assert.match(src, /import \{ CTR_BIT, ctrInput, dpadTilts, slowTilt \} from '\/shared\/ctrinput\.mjs';/);
   assert.match(src, /stickMap = Object\.fromEntries\(controls\.STICK_BUTTONS/);
   assert.match(src, /st\.gen = entry\?\.gen \?\? null;/);
   const settings = read('web/views/settings/controls.mjs');
