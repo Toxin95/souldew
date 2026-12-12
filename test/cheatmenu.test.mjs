@@ -812,3 +812,22 @@ test('the menu’s question, answer and failure – with a details line for a re
   assert.equal(M.cheatFailText('revive', { error: 'max', before: 99 }).text.split('\n')[0], 'Your bag already holds as many of this item as the game allows (99 × Revive).');
   assert.match(M.cheatFailText('revive', { error: 'write', why: 'range' }).text, /^The game’s memory couldn’t be changed\.\nDetails: write · range$/);
 });
+
+// Ticket #103 (3.3.1, Alpha Sapphire): the run allowed Master Balls, the menu never offered them – X/Y and Omega Ruby /
+// Alpha Sapphire have only Rare Candies and Max Repels so far (checkedLive). The menu now says which allowed ones this
+// game doesn't offer yet.
+test('the cheats menu names the allowed cheats this game doesn\'t offer yet', () => {
+  const text = (v) => (v == null || typeof v === 'boolean' ? '' : typeof v !== 'object' ? String(v)
+    : Array.isArray(v) ? v.map(text).join('') : typeof v.type === 'function' ? '' : text(v.props?.children));
+  const oras = entry({ platform: '3ds', titleId: '000400000011C500' }) || TABLE.games.find((g) => g.id === 'oras');
+  const ids = cheatsFor(oras);
+  assert.ok(!ids.some((id) => CHEATS[id].group === 'masterBall'), 'Omega Ruby / Alpha Sapphire: no Master Balls yet');
+  const base = { ids, why: null, hint: '', amount: 1, onAmount() {}, onPick() {} };
+  const shown = text(M.CheatMenu({ ...base, missing: ['masterBall', 'healing'] }));
+  assert.match(shown, /not offered in this game yet: Master Balls, Full Restores and Revives\./);
+  assert.doesNotMatch(text(M.CheatMenu({ ...base, missing: [] })), /not offered/);
+  assert.doesNotMatch(text(M.CheatMenu({ ...base, why: 'Not during a battle.', missing: ['masterBall'] })), /not offered/, 'a reason line already says why nothing works');
+  const src = readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8');
+  assert.match(src, /cheatGroups\(runRules\)\.filter\(\(g\) => \(g !== 'bp' \|\| cheatEntry\?\.platform === '3ds'\)\n\s+&& !cheatIds\.some\(\(id\) => CHEATS\[id\]\?\.group === g\)\)/);
+  assert.match(src, /missing=\$\{cheatMissing\}/);
+});

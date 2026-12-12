@@ -142,6 +142,7 @@
   "cheat.notFound": "Ahora mismo no se encontró tu mochila en la memoria del juego. Vuelve a intentarlo fuera de menús y combates.",
   "cheat.notFoundCtr": "souldew no encontró tu mochila en la memoria del juego – ni donde este juego la guarda ni cerca. «Guardar diagnóstico» en el menú de sonido registra dónde buscó; envíalo junto con un informe, por favor.",
   "cheat.notFoundEmpty": "Tu mochila parece vacía, y en este juego souldew no puede distinguir una mochila vacía del resto de la memoria. Recoge cualquier objeto en el juego y vuelve a intentarlo.",
+  "cheat.notHere": "Permitidos en esta partida, pero aún no disponibles en este juego: {list}.",
   "cheat.off": "Los trucos están desactivados en las reglas de esta partida.",
   "cheat.openRules": "Abrir las reglas",
   "cheat.rareCandies": "{n} Caramelo Raro|{n} Caramelos Raros",

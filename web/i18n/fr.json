@@ -142,6 +142,7 @@
   "cheat.notFound": "Ton sac est introuvable dans la mémoire du jeu pour l’instant. Réessaie hors des menus et des combats.",
   "cheat.notFoundCtr": "souldew n’a pas trouvé ton sac dans la mémoire du jeu – ni là où ce jeu le range, ni à proximité. « Enregistrer le diagnostic » dans le menu du son note où il a cherché ; envoie-le avec un signalement, s’il te plaît.",
   "cheat.notFoundEmpty": "Ton sac a l’air vide, et souldew ne peut pas distinguer un sac vide du reste de la mémoire dans ce jeu. Ramasse n’importe quel objet dans le jeu, puis réessaie.",
+  "cheat.notHere": "Autorisés dans ce run, mais pas encore proposés dans ce jeu : {list}.",
   "cheat.off": "Les cheats sont désactivés dans les règles de ce run.",
   "cheat.openRules": "Ouvrir les règles",
   "cheat.rareCandies": "{n} Super Bonbon|{n} Super Bonbons",

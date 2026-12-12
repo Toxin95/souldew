@@ -142,6 +142,7 @@
   "cheat.notFound": "Dein Beutel war gerade nicht im Speicher des Spiels zu finden. Versuch es außerhalb von Menüs und Kämpfen noch mal.",
   "cheat.notFoundCtr": "souldew hat deinen Beutel nicht im Speicher des Spiels gefunden – weder dort, wo dieses Spiel ihn ablegt, noch in der Nähe. „Diagnose speichern“ im Ton-Menü hält fest, wo gesucht wurde; schick sie bitte mit einer Meldung mit.",
   "cheat.notFoundEmpty": "Dein Beutel sieht leer aus, und souldew kann in diesem Spiel einen leeren Beutel nicht von anderem Speicher unterscheiden. Heb im Spiel irgendein Item auf und versuch es dann noch mal.",
+  "cheat.notHere": "In diesem Run erlaubt, aber in diesem Spiel noch nicht verfügbar: {list}.",
   "cheat.off": "Cheats sind in den Regeln dieses Runs aus.",
   "cheat.openRules": "Regeln öffnen",
   "cheat.rareCandies": "{n} Sonderbonbon|{n} Sonderbonbons",

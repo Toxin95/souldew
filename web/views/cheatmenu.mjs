@@ -9,6 +9,7 @@ import { Icon } from '../lib/icons.mjs';
 import { itemNameByKey } from '../lib/data.mjs';
 import { moneyText } from '/shared/linkbattle.mjs';
 import { CHEATS, CHEAT_AMOUNTS, MONEY_STEPS, MONEY_MAX, BP_STEPS, BP_MAX } from '/shared/live/cheats.mjs';
+import { cheatGroupLabel } from './nuzrules.mjs';
 
 /** A cheat item's name in the app's language (PokeAPI's), its English one where the names aren't loaded. */
 export const cheatItemName = (id) => itemNameByKey(CHEATS[id]?.key) || CHEATS[id]?.en || id;
@@ -85,7 +86,11 @@ export function cheatFailText(id, res, { gen = 0, where = '', moneyMax = MONEY_M
  * amount }): a cheat chosen (the play view asks first); `ruleNote`: some of this game's cheats are off in the run's
  * rules; onRules: open them (a run whose rules allow none); `moneyMax`: the most money this game holds.
  */
-export function CheatMenu({ ids, why, hint, amount, onAmount, onPick, ruleNote = false, onRules = null, moneyMax = MONEY_MAX }) {
+/**
+ * `missing`: cheat groups the run's rules allow that this game doesn't offer (yet) – said in the menu, so an allowed
+ * cheat that never shows up isn't a mystery (ticket #103: Master Balls allowed in Alpha Sapphire, the menu without them).
+ */
+export function CheatMenu({ ids, why, hint, amount, onAmount, onPick, ruleNote = false, onRules = null, moneyMax = MONEY_MAX, missing = [] }) {
   const items = ids.filter((id) => !CHEATS[id].money && !CHEATS[id].bp);
   const withMoney = ids.includes('money');
   const withBp = ids.includes('bp');
@@ -114,6 +119,7 @@ export function CheatMenu({ ids, why, hint, amount, onAmount, onPick, ruleNote =
     </div>`}
     <span class="tiny faint">${why || hint}</span>
     ${ruleNote && !why && html`<span class="tiny faint">${t('cheat.someOff', 'The other cheats are off in this run’s rules.')}</span>`}
+    ${!why && missing.length > 0 && html`<span class="tiny faint">${t('cheat.notHere', 'Allowed in this run, but not offered in this game yet: {list}.', { list: missing.map(cheatGroupLabel).join(', ') })}</span>`}
     ${onRules && html`<button class="btn small ghost" onClick=${onRules}>${t('cheat.openRules', 'Open the rules')}</button>`}
   </div>`;
 }

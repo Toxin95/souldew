@@ -142,6 +142,7 @@
   "cheat.notFound": "La tua borsa non si trova nella memoria del gioco in questo momento. Riprova fuori da menu e lotte.",
   "cheat.notFoundCtr": "souldew non ha trovato la tua borsa nella memoria del gioco – né dove questo gioco la tiene, né lì vicino. «Salva diagnostica» nel menu dell’audio registra dove ha cercato; inviala insieme a una segnalazione, per favore.",
   "cheat.notFoundEmpty": "La tua borsa sembra vuota, e in questo gioco souldew non riesce a distinguere una borsa vuota dal resto della memoria. Raccogli un qualsiasi strumento nel gioco, poi riprova.",
+  "cheat.notHere": "Consentiti in questa run, ma non ancora disponibili in questo gioco: {list}.",
   "cheat.off": "I trucchi sono disattivati nelle regole di questa run.",
   "cheat.openRules": "Apri le regole",
   "cheat.rareCandies": "{n} Caramella Rara|{n} Caramelle Rare",

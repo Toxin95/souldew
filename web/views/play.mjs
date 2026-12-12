@@ -25,7 +25,7 @@ import { RunStrip, LinkedPairs, BattlePanel, RulesDrawer, useBattlePanelPrefs } 
 import { LocationSign, readHere, nextHere, areaOfHere, musicInfo, loadRomLocations, romSpeciesNow, romDataReady, romMaps3Now, romOwnNow, romDataNow, resetRomData } from './location.mjs';
 import { FeatureCheck, romFeatures } from '/shared/live/features.mjs';
 import { gymCapsFamily, hgssCaps, trialsPassed } from '/shared/routes.mjs';
-import { hardCapOn } from '/shared/rules.mjs';
+import { hardCapOn, cheatGroups } from '/shared/rules.mjs';
 import { hardCapWant, hardCapRomWhy } from '/shared/live/hardcap.mjs';
 import { battleTrainerId } from '/shared/live/raidhp.mjs';
 import { isBossTrainer } from '/shared/live/bosses.mjs';
@@ -2033,6 +2033,10 @@ export function GameSession({ session, mode }) {
   })[cheatBlock({ supported: cheatIds.includes(id), allowed: allowedHere(id), live: liveState.status === 'live', inBattle: !!(battle?.enemy || demo), linked: !!target.link })] || null;
   // the menu: this game's cheats that the run allows; the reason line is the same for all of them
   const cheatShown = cheatIds.filter(allowedHere);
+  // groups the run allows that this game doesn't offer (yet – X/Y and Omega Ruby/Alpha Sapphire: Rare Candies and Max
+  // Repels only, cheats.mjs checkedLive; Battle Points only on the 3DS), said in the menu (ticket #103)
+  const cheatMissing = isRun && runRules && cheatIds.length ? cheatGroups(runRules).filter((g) => (g !== 'bp' || cheatEntry?.platform === '3ds')
+    && !cheatIds.some((id) => CHEATS[id]?.group === g)) : [];
   const cheatWhy = cheatWhyOf(cheatShown[0] || cheatIds[0] || 'rareCandy');
   // "Re-sync from game": the live loop reads everything anew (resyncRef); says so, gives the game the keys back
   const resync = () => {
@@ -2178,6 +2182,7 @@ ${!target.link && html`          ${btn(paused ? 'resume' : 'pause', t('keys.paus
               hint=${isRun && !solo ? t('cheat.hintRun', 'Everyone in the run sees it in the log. Save in the game to keep them.')
                 : isRun ? t('cheat.hintSolo', 'It goes into the run’s log. Save in the game to keep them.') : t('cheat.hintGame', 'Save in the game to keep them.')}
               ruleNote=${cheatShown.length > 0 && cheatShown.length < cheatIds.length}
+              missing=${cheatMissing}
               onPick=${(c) => { setCheatOpen(false); setConfirmCheat(c); }}
               onRules=${isRun && cheatIds.length > 0 && !cheatShown.length ? () => { setCheatOpen(false); setRulesOpen(true); } : null} />`}
           </span>

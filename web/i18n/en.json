@@ -665,6 +665,7 @@
   "cheat.notFoundCtr": "souldew couldn’t find your bag in the game’s memory – not where this game keeps it, and not nearby. “Save diagnostics” in the sound menu records where it looked; please send it along with a report.",
   "cheat.notFoundEmpty": "Your bag looks empty, and souldew can’t tell an empty bag from other memory in this game. Pick up any item in the game, then try again.",
   "cheat.notFoundEmptyDs": "Your bag is still empty, and souldew can’t be sure yet where the game keeps it. Pick up or buy any item first, then try again.",
+  "cheat.notHere": "Allowed in this run, but not offered in this game yet: {list}.",
   "cheat.off": "Cheats are off in this run’s rules.",
   "cheat.openRules": "Open the rules",
   "cheat.rareCandies": "{n} Rare Candy|{n} Rare Candies",
