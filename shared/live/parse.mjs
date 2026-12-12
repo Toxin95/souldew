@@ -564,8 +564,14 @@ function gen3StatsOk(d, isEgg) {
  * (`entry.partyAddr`, the count at `entry.partyCountAddr`), which are tried first. There the count byte sits 3 bytes in
  * front of gEnemyParty – the search below would take the opponent's party for the player's, so it skips that address.
  * state.party3 = the player's party, state.enemy3 = the opponent's, state.count3 = where the count is (null: counted).
+ *
+ * A struct counts with its party part too: the stats a party Pokémon has (`d` – each at most 999, as readGen3 checks).
+ * The PC boxes keep 80-byte Pokémon, so a box Pokémon read as a 100-byte struct has the next one's nickname where the
+ * stats are – and its checksum passes. With a byte from 1 to 6 three bytes in front of it, it passed for a team of one
+ * (Emerald Seaglass, ticket #97: a Beedrill from the PC at 0x02010168, found before the real team): readGen3 turned it
+ * down as torn on every poll, the search kept it, and the player's team was never read.
  */
-const validPk3 = (m) => m && !m.bad && m.level >= 1 && m.level <= 100 && m.maxHp >= 1 && m.hp <= m.maxHp;
+const validPk3 = (m, d) => m && !m.bad && m.level >= 1 && m.level <= 100 && m.maxHp >= 1 && m.hp <= m.maxHp && gen3StatsOk(d, m.isEgg);
 
 /** The size of a party struct in this engine: 100 bytes, Pokémon Quetzal's 104 (T.pk3 – shared/live/quetzal.mjs). */
 const pk3Size = (T) => T?.pk3?.size || 100;
@@ -590,7 +596,7 @@ function pk3Run(ram, o, T, state = null) {
     const m = parsePk3(d, T);
     // (a struct the game is writing right now, or a slot shown twice while the menu swaps two: torn, read again – a
     // clone, the same Pokémon twice for good, is no misread: keyClones)
-    if (!validPk3(m) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m)))) {
+    if (!validPk3(m, d) || (pids.includes(pid) && !mons.some((x) => sameClone(x, m)))) {
       if (state && !pids.includes(pid) && m?.bad) {
         const sig = Array.prototype.join.call(d.subarray(0, 32), ',');
         const seen = state.runBad || (state.runBad = {});
@@ -617,8 +623,8 @@ function findGen3Party(read, T, state, hint = null, base = null) {
   const teamOf = (ram, o, n) => {
     if (n < 1 || n > 6) return false;
     for (let i = 0; i < n; i++) {
-      const m = parsePk3(pk3Slot(ram, o + i * S, T), T);
-      if (!validPk3(m)) return false;
+      const d = pk3Slot(ram, o + i * S, T);
+      if (!validPk3(parsePk3(d, T), d)) return false;
     }
     return true;
   };
