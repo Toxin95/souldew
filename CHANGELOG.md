@@ -2,6 +2,26 @@
 
 `npm run release` takes the release notes from the section of the version being released.
 
+## 3.3.2
+
+- **Game Boy games in other languages are tracked live again** (ticket #101): German, French, Spanish and Italian Red,
+  Blue, Yellow, Gold, Silver and Crystal were recognised since 3.3.0, but the team was never read. The check that
+  confirms where the game keeps its team didn't reach the live reader. Game Boy ROM hacks that moved the game's memory
+  (Crystal Legacy and others) are read at the right place again too.
+- **Emerald Seaglass and other expanded ROM hacks find your team** (ticket #97): souldew could stay on "Looking for your
+  team …" for good when a Pokémon in the PC happened to look like a team of one. It now finds your real team.
+- **"Create SoulLink" says why it failed:** when building the game failed (for example, the randomizer couldn't handle
+  the file), the button seemed to do nothing – the message was at the very top of the page. It now shows right under
+  the button, and all your settings stay so you can try another preset or turn the randomizer off (ticket #104).
+- **Randomizer, 3DS:** some games (modded Omega Ruby/Alpha Sapphire, Ultra Moon hacks) no longer stop with a randomizer
+  error when a Pokémon appears in a form the randomizer doesn't know (ticket #104, #119).
+- **Half tilt in Sun/Moon and Ultra Sun/Ultra Moon:** the half-tilt key/button now pushes the Circle Pad to 60 % in
+  these games – at 40 % the character didn't walk at all (#112). Omega Ruby/Alpha Sapphire keep sneaking at 40 %.
+- **Already-patched ROM hacks: import a save.** A hack ROM that was patched before you added it now has "Save as file"
+  on its page, with "Save ROM" and "Import a save file …", like every other game.
+- **Cheats menu:** when the run's rules allow cheats this game doesn't offer yet (Master Balls, healing items and more
+  in X/Y and Omega Ruby/Alpha Sapphire), the menu now says so instead of leaving them out silently (ticket #103).
+
 ## 3.3.1
 
 - **No more freeze after a linked death with Random link** (ticket #99): with the Random link challenge mode on, two
