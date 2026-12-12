@@ -215,18 +215,20 @@ export function takeChecks(state) {
  * can have – counted from the start), or after FAILS failures of any kind in a row that went on for SLOW_MS (counted
  * once the feature passed in this session – before that, a failed read is the game not having a team yet); it counts
  * again after RECOVER good reads in a row.
+ * status() says 'wait' for a feature that has only failed so far (not "unsure" – the game may not have a team yet),
+ * with why its reads fail: it said 'ok' before, and a team that was never read looked like one that was (ticket #97).
  */
 export class SelfCheck {
   constructor({ fails = FAILS, recover = RECOVER, slowMs = SLOW_MS } = {}) {
     this.fails = fails;
     this.recover = recover;
     this.slowMs = slowMs;
-    this.f = {}; // feature → { bad: failures in a row, good: passes in a row, armed, unsure, why }
+    this.f = {}; // feature → { bad: failures in a row, good: passes in a row, armed, unsure, why, why0 (before a pass) }
     this.last = '';
   }
 
   _of(feature) {
-    return (this.f[feature] ||= { bad: 0, strong: 0, since: 0, good: 0, armed: false, unsure: false, why: null });
+    return (this.f[feature] ||= { bad: 0, strong: 0, since: 0, good: 0, armed: false, unsure: false, why: null, why0: null });
   }
 
   /** One read's verdict for a feature (`now`: the read's time, ms). */
@@ -234,11 +236,12 @@ export class SelfCheck {
     if (!v) return;
     const s = this._of(feature);
     if (v.ok) {
-      Object.assign(s, { armed: true, bad: 0, strong: 0, since: 0 });
+      Object.assign(s, { armed: true, bad: 0, strong: 0, since: 0, why0: null });
       s.good++;
       if (s.unsure && s.good >= this.recover) Object.assign(s, { unsure: false, why: null });
       return;
     }
+    if (!s.armed) s.why0 ||= v.why || 'check'; // (the first reason: one that changes every poll would flood the log)
     if (!s.armed && !v.strong) return;
     s.good = 0;
     if (!s.bad) s.since = now;
@@ -253,13 +256,14 @@ export class SelfCheck {
     return !this.f[feature]?.unsure;
   }
 
-  /** { feature: 'ok' | 'unsure' } for every feature seen, and why each unsure one is. */
+  /** { feature: 'ok' | 'wait' | 'unsure' } for every feature seen, and why each unsure or waiting one is. */
   status() {
     const status = {};
     const why = {};
     for (const [k, s] of Object.entries(this.f)) {
-      status[k] = s.unsure ? 'unsure' : 'ok';
+      status[k] = s.unsure ? 'unsure' : s.armed ? 'ok' : 'wait';
       if (s.unsure) why[k] = s.why;
+      else if (!s.armed && s.why0) why[k] = s.why0;
     }
     return { status, why };
   }

@@ -229,8 +229,10 @@ test('SelfCheck: a misread the checks can tell is unsure after FAILS reads; "not
   // before the first good read a failed read is the game without a team yet
   for (let i = 0; i < FAILS * 2; i++) see('party', bad);
   assert.equal(s.usable('party'), true);
-  assert.deepEqual(s.status(), { status: { party: 'ok' }, why: {} });
+  // (not "ok" either: a team that was never read must not look like one that was in the diagnostics – #97)
+  assert.deepEqual(s.status(), { status: { party: 'wait' }, why: { party: 'checksum' } });
   see('party', { ok: true });
+  assert.deepEqual(s.status(), { status: { party: 'ok' }, why: {} });
   // Red's naming screen: the new Pokémon counted, its data not written yet – a minute of it is nothing
   for (let i = 0; i < 90; i++) see('party', { ok: false, why: 'layout' });
   assert.equal(s.usable('party'), true, 'a team half-written while the player types a name');
