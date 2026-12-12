@@ -1,4 +1,4 @@
-import { html, useState, useEffect } from '/vendor/htm-preact.mjs';
+import { html, useState, useEffect, useRef } from '/vendor/htm-preact.mjs';
 import { useApp, Modal, Led } from '../lib/ui.mjs';
 import { Icon } from '../lib/icons.mjs';
 import { t, ago, currentLang } from '../lib/i18n.mjs';
@@ -485,6 +485,20 @@ function BuildProgress({ state, name }) {
     ${p.phase === 'write' && p.total > 0 && html`<progress max=${p.total} value=${p.done} style="width:100%"></progress>`}</div>`;
 }
 
+/**
+ * Why the build failed – under the build button, where the player clicked (ticket #104: a randomizer that stopped on
+ * the game answered 422 'randoFailed', and its text only showed at the top of the long wizard, out of sight – "Create
+ * SoulLink" seemed to do nothing). Scrolled into view when it appears; the wizard stays as it was, so another preset
+ * or the randomizer switched off is one click away.
+ */
+export function BuildError({ text }) {
+  const ref = useRef(null);
+  useEffect(() => {
+    ref.current?.scrollIntoView?.({ block: 'nearest', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }, [text]);
+  return html`<div class="warning error" role="alert" ref=${ref}>${text}</div>`;
+}
+
 /** Owned ROMs + patches that fit a catalog game (or any owned ROM). */
 function useGameChoices(gameId, hackId) {
   const { library } = useApp();
@@ -677,6 +691,8 @@ function NewRun({ gameId, hackId, patchPick, romPick, friendPick, from, mode: se
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState([]);
   const [error, setError] = useState(null);
+  // a failed build's message, under the build button (BuildError) – the top one is the game check's
+  const [buildError, setBuildError] = useState(null);
   const [result, setResult] = useState(null);
   const [progressId, setProgressId] = useState(null);
   const progress = useBuildProgress(progressId);
@@ -689,6 +705,7 @@ function NewRun({ gameId, hackId, patchPick, romPick, friendPick, from, mode: se
     let off = false;
     setInspect(null);
     setError(null); // an error of the previous pick (e.g. a patch that didn't fit) doesn't apply to this one
+    setBuildError(null);
     api.post('/api/rom/inspect', { romId: rom.id, patchId }).then((r) => {
       // diagnostics: why this game can't be randomized (#78 – one message stood for several causes): the check ran out of
       // time or memory, the randomizer couldn't read the game, or its trial run stopped (on what, and where – a report
@@ -835,7 +852,7 @@ function NewRun({ gameId, hackId, patchPick, romPick, friendPick, from, mode: se
 
   async function build() {
     setBusy(true);
-    setError(null);
+    setBuildError(null);
     setLog([]);
     const pid = newProgressId();
     setProgressId(pid);
@@ -862,7 +879,7 @@ function NewRun({ gameId, hackId, patchPick, romPick, friendPick, from, mode: se
       setResult(full);
       if (names.p1.trim()) api.post('/api/config', { playerName: names.p1.trim() }).catch(() => {});
     } catch (e) {
-      setError(e.message);
+      setBuildError(e.message || String(e));
     }
     setProgressId(null);
     setBusy(false);
@@ -1056,6 +1073,7 @@ function NewRun({ gameId, hackId, patchPick, romPick, friendPick, from, mode: se
         <button class="btn primary big" disabled=${busy || !inspect || inspect.failed} onClick=${build}><${Icon} name=${solo ? 'play' : 'link'} size=${16} />${busy ? t('new.building', 'Building …')
           : solo ? t('new.createSolo', 'Start Nuzlocke') : t('new.create', 'Create SoulLink')}</button>
       </div>
+      ${buildError && !busy && html`<${BuildError} text=${buildError} />`}
       ${busy && html`<${BuildProgress} state=${progress} name=${(s) => names[s]?.trim() || s?.toUpperCase() || ''} />`}
       ${(busy ? progress?.log || [] : log).length > 0 && html`<div class="log">${(busy ? progress.log : log).map(buildLogText).join('\n')}</div>`}
     </section>
@@ -1113,6 +1131,7 @@ function JoinRun() {
   const mine = slots.includes(slot) ? slot : suggestSlot(pack?.players, [hostSlotOf(pack)]) || slots[0] || 'p1';
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
+  const [buildError, setBuildError] = useState(null); // under the build button (BuildError)
   const [log, setLog] = useState([]);
   const [progressId, setProgressId] = useState(null);
   const progress = useBuildProgress(progressId);
@@ -1175,6 +1194,7 @@ function JoinRun() {
   const build = async () => {
     setBusy(true);
     setError(null);
+    setBuildError(null);
     const pid = newProgressId();
     setProgressId(pid);
     try {
@@ -1207,7 +1227,7 @@ function JoinRun() {
       toast({ kind: 'ok', title: t('join.ready', 'You’re in!'), text: t('join.readyText', 'Your game is built – have fun.') });
       navigate('soullink', { run: pack.id });
     } catch (e) {
-      setError(e.message);
+      setBuildError(e.message || String(e));
     }
     setProgressId(null);
     setBusy(false);
@@ -1282,6 +1302,7 @@ function JoinRun() {
       ${pack.game?.system === '3ds' && pack.randomizer?.enabled && html`<p class="small muted">${pair ? t('join.ctrNotePair', 'A randomized 3DS run: your game is rebuilt from your own decrypted copy – a few GB and a few minutes.') : t('join.ctrNote', 'A randomized 3DS run: your game is rebuilt from your own decrypted copy – a few GB and a few minutes. Afterwards souldew checks that it matches the host’s byte for byte.')}</p>`}
       <${IntroSaveOption} intro=${intro} forget=${forgetIntro} on=${fromIntro} onChange=${setFromIntro} disabled=${busy} />
       <div><button class="btn primary big" disabled=${busy || !rom || (pack.patch && !patch)} onClick=${build}>${busy ? t('new.building', 'Building …') : t('join.build', 'Build my game & join')}</button></div>
+      ${buildError && !busy && html`<${BuildError} text=${buildError} />`}
       ${busy && html`<${BuildProgress} state=${progress} name=${(s) => pack.players?.[s]?.name || s?.toUpperCase() || ''} />`}
       ${(busy ? progress?.log || [] : log).length > 0 && html`<div class="log">${(busy ? progress.log : log).map(buildLogText).join('\n')}</div>`}
     </section>`}
