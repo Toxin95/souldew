@@ -268,7 +268,11 @@ build, no longer take each other's unpacked files). UPR writes the `.cxi` with
 `RandomAccessFile("rw")`, which doesn't truncate, so the build always deletes the target first (it may be a hard link
 to the library's game). Gen 6 always loads through the bridge's `FollowGen6`: UPR only fixes Rayquaza's scripted static
 in Omega Ruby/Alpha Sapphire, so `keepCaveOfOrigin` keeps the Cave of Origin's legendary (Groudon / Kyogre – another
-Pokémon there gives a black screen, #89) and every other static is randomized. Rebuild the bridge after changing it:
+Pokémon there gives a black screen, #89) and every other static is randomized. Gen 7 always loads through `FollowGen7`
+too: in both, the wild encounters, statics and (Gen 7) totems are read with `withBaseFormeFallback` – a form UPR doesn't
+know (a modded game, a hack like Prismatic Moon) reads as its species with the form number kept, where UPR alone gave
+the entry no Pokémon and stopped with a NullPointerException (#104, GH #119); a game without such an entry is read and
+randomized byte for byte as before (`SoulLinkBridge formes`, `test/randoformes.test.mjs`). Rebuild the bridge after changing it:
 `javac --release 8 -cp tools/upr/PokeRandoZX.jar:tools/upr-bridge -d tools/upr-bridge tools/upr-bridge/SoulLinkBridge.java tools/upr-bridge/TmFollow.java tools/upr-bridge/com/dabomstew/pkrandom/SysConstants.java`.
 Determinism: Sun built byte-identical with Temurin 17, OpenJDK 21 and 27 ("Nuzlocke hard mode" and "Chaos"); the Gen 6/7
 handlers' only enum-keyed map iteration is the weakness-berry table behind `Effectiveness.against`, already fixed.

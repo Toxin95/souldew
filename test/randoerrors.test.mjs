@@ -251,3 +251,27 @@ test('inspect (#78): the wizard tells a check that ran out of time or memory fro
     for (const k of ['new.checkTimeout', 'new.checkMemory', 'new.unreadable', 'new.unreadableSolo', 'new.checkAgain']) assert.ok(d[k] && en[k], `${lang}: ${k}`);
   }
 });
+
+test('a build the randomizer stops says so under the build button, and the wizard stays open (#104)', () => {
+  // the answer the page gets (ORAS on Windows: 422 'randoFailed') reads as the translated text, not "HTTP 422"
+  const e = randomizerError(bridgeFailure('java.lang.NullPointerException: Cannot read field "baseForme" because "enc.pokemon" is null'));
+  const shown = serverErrorText(errorBody(e), e.status);
+  assert.equal(e.code, 'randoFailed');
+  assert.match(shown, /Try another preset, or play without the randomizer\. \(Randomizer error: NullPointerException\)/);
+  const wizard = readFileSync(new URL('../web/views/soullink.mjs', import.meta.url), 'utf8');
+  // the message sits under the button that was clicked (the one at the top of the long wizard was out of sight) and
+  // scrolls into view; an alert, so a screen reader reads it too
+  const comp = wizard.slice(wizard.indexOf('export function BuildError'), wizard.indexOf('\n}\n', wizard.indexOf('export function BuildError')));
+  assert.match(comp, /scrollIntoView/);
+  assert.match(comp, /class="warning error" role="alert" ref=\$\{ref\}/);
+  for (const button of ["t('new.create', 'Create SoulLink')}</button>\n      </div>\n", "t('join.build', 'Build my game & join')}</button></div>\n"]) {
+    const at = wizard.indexOf(button);
+    assert.ok(at > 0, button);
+    assert.match(wizard.slice(at + button.length), /^\s*\$\{buildError && !busy && html`<\$\{BuildError\} text=\$\{buildError\} \/>`\}/);
+  }
+  // both builds (host / solo wizard, joining) put a failure there – and nothing else: no result, so the wizard with its
+  // settings stays (another preset, or the randomizer off, and build again)
+  const fails = [...wizard.matchAll(/\} catch \(e\) \{\n\s+setBuildError\(e\.message \|\| String\(e\)\);\n\s+\}\n\s+setProgressId\(null\);\n\s+setBusy\(false\);/g)];
+  assert.equal(fails.length, 2);
+  assert.equal([...wizard.matchAll(/setBuildError\(null\)/g)].length, 3, 'cleared when a build starts and when the game changes');
+});
