@@ -168,8 +168,9 @@ test('Settings › Controller: the half tilt has no button by default, can take 
 
 test('the 3DS player sends the capped Circle Pad and reads the half-tilt key and button from the settings', () => {
   const src = read('web/lib/ctrplayer.mjs');
-  assert.match(src, /import \{ CTR_BIT, ctrInput, dpadTilts \} from '\/shared\/ctrinput\.mjs';/);
-  assert.match(src, /ctrInput\(\{ \.\.\.inp, slow: inp\.slowKey \|\| inp\.slowPad \|\| inp\.slowTest \}\)/);
+  assert.match(src, /import \{ CTR_BIT, ctrInput, dpadTilts, slowTilt \} from '\/shared\/ctrinput\.mjs';/);
+  // (how far: the running game's – Sun / Moon further, GH #112)
+  assert.equal((src.match(/ctrInput\(\{ \.\.\.inp, slow: inp\.slowKey \|\| inp\.slowPad \|\| inp\.slowTest, tilt: slowTilt\(st\.gen \?\? null\) \}\)/g) || []).length, 2);
   assert.match(src, /const resolved = controls\.resolve\(config\?\.controls\);\n\s+halfTiltKey = resolved\.sneak;/);
   assert.match(src, /inp\.slowPad = !controls\.appHasPad\(\) && slow !== undefined/);
   // a controller binding that is no joypad button never presses one (1 << undefined is B)
@@ -189,4 +190,18 @@ test('Help › Controls & shortcuts and Settings show the half tilt, in all five
     const j = JSON.parse(read(`web/i18n/${lang}.json`));
     for (const k of ['ctl.sneak', 'ctl.sneakHint', 'keys.sneak', 'pad.sneak']) assert.ok(j[k] && j[k].trim(), `${lang}: ${k}`);
   }
+});
+
+// GH #112 (3.2.2, Ultra Moon, stick and keyboard): at 40 % the character stands still – Sun / Moon / Ultra Sun /
+// Ultra Moon start walking further out and walk slower the less the Circle Pad is tilted.
+test('half tilt in Sun / Moon / Ultra Sun / Ultra Moon: 60 % – far enough to walk, still below full tilt', async () => {
+  const { slowTilt, CTR_SLOW_TILT_GEN7 } = await import('../shared/ctrinput.mjs');
+  assert.equal(slowTilt(7), CTR_SLOW_TILT_GEN7);
+  assert.equal(slowTilt(6), CTR_SNEAK_TILT, 'Omega Ruby / Alpha Sapphire keep sneaking at 40 %');
+  assert.equal(slowTilt(null), CTR_SNEAK_TILT, 'a game not known yet: as before');
+  const walk = ctrInput({ keys: bit('up'), slow: true, tilt: slowTilt(7) });
+  assert.equal(inGame(Math.abs(walk.ly)), 92, '92 of 154');
+  assert.ok(radius(walk) > 154 / 2 && radius(walk) < 154, `radius ${radius(walk)}`);
+  const diag = ctrInput({ keys: bit('up') | bit('right'), slow: true, tilt: slowTilt(7) });
+  assert.ok(Math.abs(radius(diag) - 92) <= 1, 'a diagonal is capped as a whole');
 });

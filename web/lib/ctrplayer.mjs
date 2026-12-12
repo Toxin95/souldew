@@ -10,7 +10,7 @@ import { openHostStream } from '/lib/hoststream.mjs';
 import { findEntry, regionsFor } from '/shared/live/parse.mjs';
 import { cheatRegions } from '/shared/live/cheats.mjs';
 import { CTR_LAYOUTS, ctrLayout, ctrTouchAt, blackPicture } from '/shared/ctrlayout.mjs';
-import { CTR_BIT, ctrInput, dpadTilts } from '/shared/ctrinput.mjs';
+import { CTR_BIT, ctrInput, dpadTilts, slowTilt } from '/shared/ctrinput.mjs';
 import { RomMusic } from '/lib/rommusic.mjs';
 import { sharpScale } from '/lib/pixelscale.mjs';
 
@@ -843,7 +843,7 @@ const BIT = CTR_BIT;
 const inp = { keys: 0, pad: 0, stick: 0, dpad: true, lx: 0, ly: 0, rx: 0, ry: 0, px: 0, py: 0, touch: false, stickX: 0, stickY: 0, slowKey: false, slowPad: false, slowTest: false };
 let sentInput = '';
 function sendInput() {
-  const { buttons, lx, ly } = ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest });
+  const { buttons, lx, ly } = ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest, tilt: slowTilt(st.gen ?? null) });
   const sig = [buttons, lx, ly, inp.rx, inp.ry, inp.px, inp.py, inp.touch].join();
   if (sig === sentInput) return;
   sentInput = sig;
@@ -1230,7 +1230,7 @@ window.__emu = {
     sendInput();
   },
   /** Diagnostics: what the page sends to the game right now – joypad bits and the Circle Pad (int16). */
-  input: () => ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest }),
+  input: () => ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest, tilt: slowTilt(st.gen ?? null) }),
   touch(x, y, down = true) {
     inp.px = Math.round(x * 0xfffe - 0x7fff);
     inp.py = Math.round(y * 0xfffe - 0x7fff);
