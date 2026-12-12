@@ -17,7 +17,8 @@ const skip = (javac.status !== 0 || !existsSync(jar)) && 'no JDK / UPR jar here'
 
 test('the bridge: Gen 6 always loads through FollowGen6, whose setStaticPokemon keeps the Cave of Origin legendary – compiled in', () => {
   const java = readFileSync(join(bridge, 'SoulLinkBridge.java'), 'utf8');
-  assert.match(java, /handler = followTms \|\| f instanceof Gen6RomHandler\.Factory \? followHandler\(f, random\) : f\.create\(random\);/);
+  // (Gen 7 too since #104 / GH #119 – test/randoformes.test.mjs)
+  assert.match(java, /if \(f\.isLoadable\(path\)\) \{\n(?:\s*\/\/.*\n)*\s*handler = followHandler\(f, random\);/);
   assert.match(java, /static class FollowGen6 [^]*?public boolean setStaticPokemon\(List<StaticEncounter> statics\) \{ return super\.setStaticPokemon\(keepCaveOfOrigin\(this, statics\)\); \}/);
   assert.match(java, /if \(n == 382 \|\| n == 383\) cave\.add\(n\);/);
   // the compiled bridge is the one in the repository (javac --release 8, docs/DEVELOPMENT.md)

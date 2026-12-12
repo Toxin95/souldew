@@ -7,6 +7,7 @@ import com.dabomstew.pkrandom.pokemon.EncounterSet;
 import com.dabomstew.pkrandom.pokemon.Evolution;
 import com.dabomstew.pkrandom.pokemon.Pokemon;
 import com.dabomstew.pkrandom.pokemon.StaticEncounter;
+import com.dabomstew.pkrandom.pokemon.TotemPokemon;
 import com.dabomstew.pkrandom.romhandlers.Gen4RomHandler;
 import com.dabomstew.pkrandom.romhandlers.Gen5RomHandler;
 import com.dabomstew.pkrandom.romhandlers.Gen6RomHandler;
@@ -48,6 +49,7 @@ import java.util.ResourceBundle;
  *   java -cp PokeRandoZX.jar:bridge SoulLinkBridge fields
  *   java -cp PokeRandoZX.jar:bridge SoulLinkBridge randomize <rom> <out.nds> <settings.properties> <seed> <log.txt> <data.json>
  *   java -cp PokeRandoZX.jar:bridge SoulLinkBridge tmcompat <case.json>   (tests: TmFollow on plain data or a stand-in game)
+ *   java -cp PokeRandoZX.jar:bridge SoulLinkBridge formes                 (tests: UPR's 3DS readers on a form it doesn't know)
  *
  * Settings keys starting with @ are souldew's own: @base (a UPR settings string), @miscTweaks and @tmsFollowMoves
  * ("TM compatibility follows the TM moves", see TmFollow – an older bridge ignores it with an "Unknown setting" warning).
@@ -88,6 +90,8 @@ public class SoulLinkBridge {
             } else if ("tmcompat".equals(args[0])) {
                 String json = new String(java.nio.file.Files.readAllBytes(new File(args[1]).toPath()), StandardCharsets.UTF_8);
                 System.out.println("@@JSON " + (json.contains("\"tmMoves\"") ? TmFollow.runHandlerCase(json) : TmFollow.runCase(json)));
+            } else if ("formes".equals(args[0])) {
+                System.out.println("@@JSON " + formesCase());
             } else {
                 System.err.println("unknown command " + args[0]);
                 System.exit(2);
@@ -140,8 +144,9 @@ public class SoulLinkBridge {
             RomHandler.Factory[] ctr = { new Gen6RomHandler.Factory(), new Gen7RomHandler.Factory() };
             for (RomHandler.Factory f : ctr) {
                 if (f.isLoadable(path)) {
-                    // (X/Y and Omega Ruby/Alpha Sapphire always through FollowGen6: its keepCaveOfOrigin guard, #89)
-                    handler = followTms || f instanceof Gen6RomHandler.Factory ? followHandler(f, random) : f.create(random);
+                    // (always through FollowGen6/FollowGen7: X/Y and Omega Ruby/Alpha Sapphire for the keepCaveOfOrigin
+                    // guard, #89 – both for the forms UPR doesn't know, withBaseFormeFallback, #104 / GH #119)
+                    handler = followHandler(f, random);
                     break;
                 }
             }
@@ -235,6 +240,10 @@ public class SoulLinkBridge {
         public TmFollow follow() { return follow; }
         @Override public void randomizeTMMoves(Settings s) { super.randomizeTMMoves(s); if (follow != null) follow.apply(this, s); }
         @Override public boolean setStaticPokemon(List<StaticEncounter> statics) { return super.setStaticPokemon(keepCaveOfOrigin(this, statics)); }
+        @Override public List<EncounterSet> getEncounters(final boolean useTimeOfDay) {
+            return withBaseFormeFallback(this, Gen6RomHandler.class, () -> super.getEncounters(useTimeOfDay));
+        }
+        @Override public List<StaticEncounter> getStaticPokemon() { return withBaseFormeFallback(this, Gen6RomHandler.class, () -> super.getStaticPokemon()); }
     }
 
     /**
@@ -269,6 +278,215 @@ public class SoulLinkBridge {
         public void setTmFollow(TmFollow f) { follow = f; }
         public TmFollow follow() { return follow; }
         @Override public void randomizeTMMoves(Settings s) { super.randomizeTMMoves(s); if (follow != null) follow.apply(this, s); }
+        @Override public List<EncounterSet> getEncounters(final boolean useTimeOfDay) {
+            return withBaseFormeFallback(this, Gen7RomHandler.class, () -> super.getEncounters(useTimeOfDay));
+        }
+        @Override public List<StaticEncounter> getStaticPokemon() { return withBaseFormeFallback(this, Gen7RomHandler.class, () -> super.getStaticPokemon()); }
+        @Override public List<TotemPokemon> getTotemPokemon() { return withBaseFormeFallback(this, Gen7RomHandler.class, () -> super.getTotemPokemon()); }
+    }
+
+    /** A read of UPR's game data (withBaseFormeFallback). */
+    interface Read<T> {
+        T get();
+    }
+
+    /**
+     * 3DS games with a Pokémon in a form UPR ZX doesn't know (#104 Omega Ruby on Windows, GH #119 the Ultra Moon hack
+     * Prismatic Moon): UPR's Gen 6/7 readers look a species' form up in their table (absolutePokeNumByBaseForme) and
+     * take entry 0 – null – when it isn't there. The wild slot, totem, ally or static then has no Pokémon, and the
+     * randomizer stops on it with a NullPointerException ("enc.pokemon is null" in computeDexNavCrashThreshold,
+     * "pk is null" in getAltFormeOfPokemon, "ally.pkmn is null" in setTotemPokemon).
+     *
+     * `read` runs with that table lenient: a form of a species it doesn't know is read as the species itself, the form
+     * number kept – as UPR reads a cosmetic form. Nothing is dropped, so every list keeps its length and order (UPR
+     * writes encounters, totems and statics back by position), and a wild slot the randomizer leaves alone is
+     * written back as it was: species and form number give the same bytes. A form UPR knows reads as before, so a game without
+     * such an entry is read – and randomized – exactly as without this. Only for the read (the table is UPR's own
+     * again afterwards: other lookups, like the Mega Evolutions', still need a miss to be one). Another UPR without
+     * that table: `read` as it is.
+     */
+    @SuppressWarnings("unchecked")
+    static <T> T withBaseFormeFallback(RomHandler h, Class<?> owner, Read<T> read) {
+        Field f;
+        Map<Integer, Map<Integer, Integer>> table;
+        try {
+            f = owner.getDeclaredField("absolutePokeNumByBaseForme");
+            f.setAccessible(true);
+            table = (Map<Integer, Map<Integer, Integer>>) f.get(h);
+        } catch (Exception e) {
+            return read.get();
+        }
+        if (table == null) return read.get();
+        BaseFormeFallback lenient = new BaseFormeFallback(table, h.getPokemon().size());
+        try {
+            f.set(h, lenient);
+        } catch (IllegalAccessException e) {
+            return read.get();
+        }
+        try {
+            return read.get();
+        } finally {
+            try {
+                f.set(h, table);
+            } catch (IllegalAccessException ignored) {
+                // (set a moment ago – can't happen)
+            }
+            // which ones, for the diagnostics (stderr: the server keeps it with the build's log)
+            if (!lenient.unknown.isEmpty()) System.err.println("souldew: forms UPR doesn't know, read as the species (species/form): " + lenient.unknown);
+        }
+    }
+
+    /** UPR's form table, answering a species' unknown form with the species (see withBaseFormeFallback). */
+    static final class BaseFormeFallback extends java.util.HashMap<Integer, Map<Integer, Integer>> {
+        private static final long serialVersionUID = 1L;
+        /** How many species UPR has, plus 1 (its list starts with an empty entry 0): base species are 1 … speciesEnd - 1. */
+        final int speciesEnd;
+        final java.util.Set<String> unknown = new java.util.TreeSet<String>();
+
+        BaseFormeFallback(Map<Integer, Map<Integer, Integer>> table, int speciesEnd) {
+            super(table);
+            this.speciesEnd = speciesEnd;
+        }
+
+        @Override public Map<Integer, Integer> getOrDefault(Object key, Map<Integer, Integer> fallback) {
+            final Map<Integer, Integer> formes = super.getOrDefault(key, fallback);
+            // (an alternate form's own number – getAltFormeOfPokemon on one – stays a miss, as before)
+            if (!(key instanceof Integer) || (Integer) key < 1 || (Integer) key >= speciesEnd) return formes;
+            final int species = (Integer) key;
+            return new java.util.HashMap<Integer, Integer>(formes == null ? java.util.Collections.<Integer, Integer>emptyMap() : formes) {
+                private static final long serialVersionUID = 1L;
+                @Override public Integer getOrDefault(Object forme, Integer none) {
+                    Integer n = get(forme);
+                    if (n != null && n != 0) return n;
+                    unknown.add(species + "/" + forme);
+                    return species;
+                }
+            };
+        }
+    }
+
+    /**
+     * Test entry (`SoulLinkBridge formes`, test/randoformes.test.mjs): UPR's own Gen 6/7 readers and writers, on a
+     * stand-in game (species 1–3, species 3 with one alternate form, entry 4), read an encounter slot, a static and an
+     * ally of species 3 in form 5, which UPR doesn't know: first as UPR reads them, then with withBaseFormeFallback.
+     */
+    static String formesCase() throws Exception {
+        StringBuilder sb = new StringBuilder("{");
+        // Gen 6 (Omega Ruby / Alpha Sapphire, #104): three wild slots – species 1, species 3 in form 5, species 3 in form 1
+        final FollowGen6 g6 = new FollowGen6(new java.util.Random(1));
+        standIn(g6, Gen6RomHandler.class);
+        final byte[] data = new byte[12];
+        int[][] slots = { { 1, 0, 5, 5 }, { 3, 5, 7, 8 }, { 3, 1, 9, 9 } };
+        for (int i = 0; i < slots.length; i++) {
+            int word = (slots[i][1] << 11) + slots[i][0];
+            data[i * 4] = (byte) word;
+            data[i * 4 + 1] = (byte) (word >> 8);
+            data[i * 4 + 2] = (byte) slots[i][2];
+            data[i * 4 + 3] = (byte) slots[i][3];
+        }
+        final java.lang.reflect.Method readEncounter = method(Gen6RomHandler.class, "readEncounter", byte[].class, int.class, int.class);
+        final java.lang.reflect.Method dexNav = method(com.dabomstew.pkrandom.romhandlers.AbstractRomHandler.class, "computeDexNavCrashThreshold", List.class);
+        Read<EncounterSet> read6 = () -> {
+            EncounterSet es = (EncounterSet) invoke(readEncounter, g6, data, 0, 3);
+            es.displayName = "Route 101 Grass/Cave";
+            return es;
+        };
+        EncounterSet plain = read6.get();
+        sb.append("\"gen6\":{\"plain\":").append(slotsJson(plain)).append(",\"plainDexNav\":").append(json(attempt(() -> invoke(dexNav, g6, java.util.Collections.singletonList(plain)))));
+        EncounterSet lenient = withBaseFormeFallback(g6, Gen6RomHandler.class, read6);
+        sb.append(",\"lenient\":").append(slotsJson(lenient)).append(",\"dexNav\":").append(json(attempt(() -> invoke(dexNav, g6, java.util.Collections.singletonList(lenient)))));
+        byte[] back = new byte[12];
+        invoke(method(Gen6RomHandler.class, "writeEncounter", byte[].class, int.class, List.class), g6, back, 0, lenient.encounters);
+        sb.append(",\"written\":").append(java.util.Arrays.equals(back, data));
+        sb.append(",\"after\":").append(slotsJson(read6.get())).append("},");
+        // Gen 7 (Prismatic Moon, GH #119): a wild slot, a static (a totem's ally is read the same way), the totem's form
+        final FollowGen7 g7 = new FollowGen7(new java.util.Random(1));
+        final Pokemon[] pokes7 = standIn(g7, Gen7RomHandler.class);
+        final java.lang.reflect.Method forEncounter = method(Gen7RomHandler.class, "getPokemonForEncounter", int.class, int.class);
+        final java.lang.reflect.Method readStatic = method(Gen7RomHandler.class, "readStaticEncounter", byte[].class, int.class);
+        final byte[] ally = new byte[0x38];
+        ally[0] = 3;
+        ally[2] = 5;
+        ally[3] = 20;
+        Read<String> read7 = () -> {
+            Pokemon wild = (Pokemon) invoke(forEncounter, g7, 3, 5);
+            StaticEncounter se = (StaticEncounter) invoke(readStatic, g7, ally, 0);
+            return "{\"wild\":" + (wild == null ? "null" : String.valueOf(wild.number)) + ",\"ally\":" + (se.pkmn == null ? "null" : "[" + se.pkmn.number + "," + se.forme + "]") + "}";
+        };
+        sb.append("\"gen7\":{\"plain\":").append(read7.get()).append(",\"lenient\":").append(withBaseFormeFallback(g7, Gen7RomHandler.class, read7));
+        // UPR's totem randomization asks for the old totem's form like this (randomizeTotemPokemon)
+        Pokemon alt = g7.getAltFormeOfPokemon(pokes7[3], 5);
+        sb.append(",\"altForme\":").append(alt == null ? "null" : String.valueOf(alt.number));
+        sb.append(",\"after\":").append(read7.get()).append("}}");
+        return sb.toString();
+    }
+
+    /** The stand-in game for formesCase in a handler of `owner`'s class: species 1–3, species 3's form 1 as entry 4. */
+    private static Pokemon[] standIn(RomHandler h, Class<?> owner) throws Exception {
+        Pokemon[] pokes = new Pokemon[5];
+        for (int i = 1; i < pokes.length; i++) {
+            pokes[i] = new Pokemon();
+            pokes[i].number = i;
+            pokes[i].name = "P" + i;
+        }
+        pokes[4].baseForme = pokes[3];
+        pokes[4].formeNumber = 1;
+        Map<Integer, Map<Integer, Integer>> table = new java.util.HashMap<Integer, Map<Integer, Integer>>();
+        Map<Integer, Integer> three = new java.util.HashMap<Integer, Integer>();
+        three.put(1, 4);
+        table.put(3, three);
+        Map<Integer, Integer> dummy = new java.util.HashMap<Integer, Integer>();
+        dummy.put(255, 0);
+        setField(owner, h, "pokes", pokes);
+        setField(owner, h, "pokemonList", java.util.Arrays.asList(java.util.Arrays.copyOfRange(pokes, 0, 4)));
+        setField(owner, h, "absolutePokeNumByBaseForme", table);
+        setField(owner, h, "dummyAbsolutePokeNums", dummy);
+        return pokes;
+    }
+
+    private static void setField(Class<?> owner, Object o, String name, Object value) throws Exception {
+        Field f = owner.getDeclaredField(name);
+        f.setAccessible(true);
+        f.set(o, value);
+    }
+
+    private static java.lang.reflect.Method method(Class<?> owner, String name, Class<?>... params) throws Exception {
+        java.lang.reflect.Method m = owner.getDeclaredMethod(name, params);
+        m.setAccessible(true);
+        return m;
+    }
+
+    /** `m` on `o`: its exception as it is (not wrapped in an InvocationTargetException, nor checked). */
+    private static Object invoke(java.lang.reflect.Method m, Object o, Object... args) {
+        try {
+            return m.invoke(o, args);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            Throwable t = e.getCause();
+            throw t instanceof RuntimeException ? (RuntimeException) t : new IllegalStateException(t);
+        } catch (IllegalAccessException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** null when `r` went through, else what it threw (class and message). */
+    private static String attempt(Read<Object> r) {
+        try {
+            r.get();
+            return null;
+        } catch (RuntimeException e) {
+            return e.getClass().getSimpleName() + ": " + e.getMessage();
+        }
+    }
+
+    /** An encounter set's slots as [number, form] – null for a slot without a Pokémon. */
+    private static String slotsJson(EncounterSet es) {
+        StringBuilder sb = new StringBuilder("[");
+        for (int i = 0; i < es.encounters.size(); i++) {
+            Encounter e = es.encounters.get(i);
+            if (i > 0) sb.append(',');
+            sb.append(e.pokemon == null ? "null" : "[" + e.pokemon.number + "," + e.formeNumber + "]");
+        }
+        return sb.append(']').toString();
     }
 
     /**
