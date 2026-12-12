@@ -54,7 +54,7 @@ function applyRomData(src, j) {
   // read at all: web/views/play.mjs, ticket #52)
   Object.assign(ROMLOC, {
     data: j?.data || null, species: j?.species || null, wram: j?.wram || null, gbMaps: j?.gbMaps || null, pending: false,
-    own: { items: j?.items || null, moves: j?.moves || null, types: j?.types || null, caps: j?.caps || null, capsWhy: j?.capsWhy || null, header: j?.header || null, vanilla: j ? (j.failed ? j.vanilla === true : j.vanilla !== false) : null, layout3: j?.layout3 || null, failed: j?.failed || null, bosses: j?.bosses || null },
+    own: { wram: j?.wram || null, gbCheck: j?.gbCheck || null, items: j?.items || null, moves: j?.moves || null, types: j?.types || null, caps: j?.caps || null, capsWhy: j?.capsWhy || null, header: j?.header || null, vanilla: j ? (j.failed ? j.vanilla === true : j.vanilla !== false) : null, layout3: j?.layout3 || null, failed: j?.failed || null, bosses: j?.bosses || null },
   });
   setRomPlaces(ROMLOC.data); // catches made now are named like the sign names their place
   setRomSpecies(ROMLOC.species); // a ROM hack's own Pokémon get the game's names
@@ -82,8 +82,6 @@ export const romSpeciesNow = () => ROMLOC.species;
 export const romOwnNow = () => ROMLOC.own;
 /** All of the running ROM's data in romData()'s shape (shared/live/features.mjs romFeatures), null while it loads. */
 export const romDataNow = () => (ROMLOC.own ? { ...ROMLOC.own, data: ROMLOC.data, species: ROMLOC.species } : null);
-/** A Game Boy hack's moved RAM variables (romwram.mjs gbWramShift), null: the retail addresses. */
-export const romWramNow = () => ROMLOC.wram;
 /** An expanded GBA engine's hints from its code (romloc.mjs gen3MapTable: the party pair, gMain), or null. */
 export const romMaps3Now = () => ROMLOC.data?.maps3 || null;
 /** Has the running ROM's own data arrived (or failed)? */
