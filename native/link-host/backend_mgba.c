@@ -20,6 +20,7 @@
 #include <mgba-util/audio-buffer.h>
 #include <mgba-util/vfs.h>
 
+#include <ctype.h>
 #include <fcntl.h>
 #include <stdlib.h>
 #include <string.h>
@@ -116,22 +117,54 @@ static bool m_probe(const char *rom) {
 }
 
 static bool solo; // one player's game alone: the computer's clock, the fast player's state format
+static int64_t clock_s; // alone: the game clock setting (seconds on top of the computer's time, link_open.clock_s)
 
-/** The cartridge clock: alone it follows the computer's (as the fast player's mGBA); in a link session one shared start,
- *  then emulated time only (a real clock would differ between peers). */
+/** The cartridge clock: alone it follows the computer's plus the game clock setting (as the fast player's mGBA); in a
+ *  link session one shared start, then emulated time only (a real clock would differ between peers). */
 static void set_clock(struct mCore *c, int64_t rtc_ms) {
   if (solo) {
-    c->rtc.override = RTC_NO_OVERRIDE;
+    c->rtc.override = clock_s ? RTC_WALLCLOCK_OFFSET : RTC_NO_OVERRIDE;
+    c->rtc.value = clock_s * 1000;
   } else {
     c->rtc.override = RTC_FAKE_EPOCH;
     c->rtc.value = rtc_ms;
   }
 }
 
+/**
+ * The hard level cap's bytes (link_seat_config.patch: "ADDR:HEX[,ADDR:HEX…]") into the seat's copy of the cartridge ROM
+ * – rawWrite8 copies a mapped ROM before its first change (mGBA's copy-on-write). → false on a malformed list (the seat
+ * isn't formed: peers that wrote it would run another game than one that didn't).
+ */
+static bool apply_patch(struct mCore *core, const char *list, int s) {
+  int n = 0;
+  for (const char *p = list; p && *p;) {
+    char *end = NULL;
+    const unsigned long addr = strtoul(p, &end, 16);
+    if (!end || *end != ':' || addr < 0x08000000 || addr >= 0x0a000000) return false;
+    p = end + 1;
+    int len = 0;
+    uint8_t b[8];
+    while (isxdigit((unsigned char)p[0]) && isxdigit((unsigned char)p[1])) {
+      if (len == (int)sizeof b) return false;
+      const char h[3] = {p[0], p[1], 0};
+      b[len++] = (uint8_t)strtoul(h, NULL, 16);
+      p += 2;
+    }
+    if (!len || (*p && *p != ',')) return false;
+    for (int i = 0; i < len; i++) core->rawWrite8(core, (uint32_t)addr + (uint32_t)i, -1, b[i]);
+    n++;
+    if (*p == ',') p++;
+  }
+  host_log("seat %d: hard level cap – %d patch%s", s, n, n == 1 ? "" : "es");
+  return true;
+}
+
 static bool m_open(const struct link_open *o) {
   mLogSetDefaultLogger(&logger);
   nseats = o->n;
   solo = o->solo;
+  clock_s = o->solo ? o->clock_s : 0;
   for (int s = 0; s < o->n; s++) {
     const struct link_seat_config *cfg = &o->seats[s];
     struct mseat *st = &seats[s];
@@ -151,6 +184,7 @@ static bool m_open(const struct link_open *o) {
     st->video = calloc((size_t)st->w * st->h, sizeof *st->video);
     st->core->setVideoBuffer(st->core, (void *)st->video, st->w);
     if (!mCoreLoadFile(st->core, cfg->rom)) { host_log("seat %d: the game didn't load", s); return false; }
+    if (cfg->patch && (platform != mPLATFORM_GBA || !apply_patch(st->core, cfg->patch, s))) { host_log("seat %d: the hard level cap's bytes can't be written", s); return false; }
     st->core->setAudioBufferSize(st->core, 4096);
     // the battery save in memory only – souldew gets it back through SRAM / SEATSRAM, nothing is written here
     st->core->loadSave(st->core, VFileMemChunk(cfg->save, cfg->save_len));
@@ -392,6 +426,7 @@ static bool m_import(int seat, const void *in, size_t len) {
   if (!vf) return false;
   const bool ok = mCoreLoadStateNamed(seats[seat].core, vf, SAVESTATE_RTC);
   vf->close(vf);
+  if (solo) set_clock(seats[seat].core, 0); // (the state's clock setting never replaces the game's)
   return ok;
 }
 

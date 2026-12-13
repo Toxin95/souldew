@@ -18,6 +18,8 @@ import { WORLD_CSS, drawBubble, createWorldUi } from '/lib/worldui.mjs';
 import { standIn, emptyTogether, togetherLayer, POP_MS } from '/lib/togetheroverlay.mjs';
 import { TOMB_SIZE, tombPixels, arrowFor, paintRows } from '/lib/togetherart.mjs';
 import { INK } from '/lib/worldart.mjs';
+import { Trust, dsCheck } from '/shared/worldcheck.mjs';
+import { tableWhy, worldCodes } from '/shared/worldwhy.mjs';
 
 const STATE_MS = 66;
 const WAVE_MS = 2600;
@@ -28,24 +30,28 @@ const DS_A = 1; // PAD_BUTTON_A in gSystem.heldKeysRaw
 // (the map hides a sprite where it is nearer than a game sprite on that tile by this many units: rounding, no more)
 const DEPTH_MARGIN = 1;
 const SPARKLE = ['..#..', '..#..', '##o##', '..#..', '..#..'];
-const none = (extra = {}) => ({ t: null, setConfig() {}, partner() {}, gone() {}, emote() {}, onWatched() {}, input() {}, debug: () => ({ supported: false, ...extra }), stop() {} });
+const CHECK_MS = 250; // the self-check (shared/worldcheck.mjs): a sample from the RAM mirror this often
+const none = (extra = {}) => ({ t: null, why: extra.why || 'game', setConfig() {}, partner() {}, gone() {}, emote() {}, onWatched() {}, input() {}, debug: () => ({ supported: false, ...extra }), stop() {} });
 
 /** The DS overlay for a player page, or a stand-in that does nothing (a game or language souldew has no table for). */
 export async function startDs(host, cfg) {
-  if (!host.watch) return none({ why: 'no per-picture bytes (browser player)' });
-  const [{ findEntry }, addresses, rom] = await Promise.all([
+  // (the browser player has no per-picture bytes: no overlay – the switch says the fast player has it)
+  if (!host.watch) return none({ why: 'browser' });
+  const [{ findEntry }, { gen4SaveLocation }, addresses, rom] = await Promise.all([
     import('/shared/live/parse.mjs'),
+    import('/shared/live/location.mjs'),
     fetch('/shared/data/addresses.json').then((r) => r.json()),
     fetch(host.romUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b) : null)),
   ]);
   const code = rom && rom.length > 0x200 ? String.fromCharCode(...rom.subarray(0x0c, 0x10)) : cfg.code || '';
   const entry = findEntry(addresses, { platform: 'nds', code });
   // (another language of a known game shares the save layout, not the RAM: no overlay rather than a wrong one)
-  const t = entry && !entry.scanOnly ? dsWorldTable(entry) : null;
-  if (!t || !rom) return none({ code });
+  const t = entry && !entry.scanOnly && !entry.hack ? dsWorldTable(entry) : null;
+  if (!t || !rom) return none({ code, why: tableWhy({ system: 'nds', entry, code, known: worldCodes(addresses) }) });
   const gfx = await loadGraphics(rom, t).catch((e) => (console.warn('shared world (DS) sprites', e), null));
   if (!gfx?.avatars?.walk?.[0]) return none({ code, why: 'sprites' });
-  return worldDs(host, t, gfx);
+  // (the self-check reads where the save data in RAM says the player is)
+  return worldDs(host, t, gfx, (read) => gen4SaveLocation(entry, read));
 }
 
 /**
@@ -84,7 +90,7 @@ async function loadGraphics(rom, t) {
   return { avatars, followers, icons };
 }
 
-function worldDs(host, t, gfx) {
+function worldDs(host, t, gfx, saveLocation = () => null) {
   const style = document.createElement('style');
   style.textContent = WORLD_CSS;
   document.head.append(style);
@@ -152,6 +158,19 @@ function worldDs(host, t, gfx) {
   const depthCost = { n: 0, ms: 0, hidden: {} };
   let tintAt = 0;
   let tintErr = null;
+  // the self-check (shared/worldcheck.mjs dsCheck): nothing is drawn, and nothing of you is sent, before what souldew
+  // reads agrees with itself – the G3D magic word, the field's map = the save data's, the player's tile = the save data's
+  const trust = new Trust();
+  let checkAt = 0;
+  let checkLast = null; // (diagnostics: the last sample and the save data's location)
+  function check(now) {
+    if (now - checkAt < CHECK_MS) return;
+    checkAt = now;
+    const loc = saveLocation(mirror);
+    const v = dsCheck(t, mirror, loc);
+    checkLast = { v, loc };
+    if (trust.feed(v)) host.post({ type: 'emu-world-status', ok: true, why: trust.why });
+  }
 
   const ui = createWorldUi({
     host, layer, screen: DS_SCREEN, getCfg: () => cfg,
@@ -263,12 +282,13 @@ function worldDs(host, t, gfx) {
       // (the pointers moved – a new map: watch the new ones right away)
       if (latest && latest.field === false && ptr) rewatch();
     }
+    check(performance.now());
     if (now - lastState >= STATE_MS - 4) { // (on the pictures' clock: every 4th picture)
       lastState = now;
       sendState();
     }
     const rect = placeLayer();
-    const can = cfg.enabled && dsDrawable(shown) && dsDrawable(latest);
+    const can = cfg.enabled && trust.ok && dsDrawable(shown) && dsDrawable(latest);
     const m = shown;
     const me = dsPlayer(t, shown);
     if (fresh && can && me && now - tintAt > 400) relight(me);
@@ -284,7 +304,7 @@ function worldDs(host, t, gfx) {
       list.push({ slot, s, here });
       followTrail(slot, s0, !!s0 && !s0.hidden && s0.fam === t.fam && s0.map === key);
     }
-    const ownOn = cfg.follow && cfg.lead && t.followers !== 'overworld' && me && !followerHidden(me) && dsDrawable(shown);
+    const ownOn = cfg.follow && cfg.lead && t.followers !== 'overworld' && trust.ok && me && !followerHidden(me) && dsDrawable(shown);
     const own = ownOn ? ownFollower.update(`L${key}`, me.x, me.y, me.facing) : null;
     if (!own) ownFollower.trail = [];
     shownAt.clear();
@@ -295,7 +315,7 @@ function worldDs(host, t, gfx) {
       for (const el of ui.tags.values()) el.style.opacity = '0';
       return;
     }
-    const target = dsDrawable(shown) && dsDrawable(latest) ? 1 : 0;
+    const target = trust.ok && dsDrawable(shown) && dsDrawable(latest) ? 1 : 0;
     if (target !== opacity) {
       opacity = target;
       canvas.style.opacity = String(opacity);
@@ -613,7 +633,8 @@ function worldDs(host, t, gfx) {
     const me = dsPlayer(t, r);
     // seen wherever we stand in the field – also while a menu or a message is open here; not in a battle or a menu
     // screen (the field's child program), nor while the field isn't running (a map loading)
-    const onField = !!me && !!r?.running && !!r.parent && !r.child;
+    // (and only once the self-check passed: a table that doesn't fit this game would send the partners garbage)
+    const onField = trust.ok && !!me && !!r?.running && !!r.parent && !r.child;
     // (diagnostics: every switch between on the field and away, with the reading that made it)
     if (onField !== lastOnField) {
       lastOnField = onField;
@@ -646,7 +667,7 @@ function worldDs(host, t, gfx) {
     aTimer = 0;
     if (stopped || !aPress.pending) return;
     aPress.cancel();
-    if (ui.modal() || !cfg.enabled || !host.ready() || !dsDrawable(latest)) return void (lastA = { at: Math.round(performance.now()), why: 'not now', modal: ui.modal(), drawable: dsDrawable(latest), task: latest?.task });
+    if (ui.modal() || !cfg.enabled || !trust.ok || !host.ready() || !dsDrawable(latest)) return void (lastA = { at: Math.round(performance.now()), why: 'not now', modal: ui.modal(), drawable: dsDrawable(latest), task: latest?.task });
     const now = performance.now();
     const key = dsMapKey(latest);
     tryMenu([...tracks].map(([slot, tr]) => {
@@ -712,7 +733,9 @@ function worldDs(host, t, gfx) {
         bubbles.set(slot, { art: HAND_ART[hand], start: now, until: now + HAND_MS, lose: !!r.winner && r.winner !== slot });
       }
     },
-    canPresent: () => !stopped && cfg.enabled && dsDrawable(shown),
+    canPresent: () => !stopped && cfg.enabled && trust.ok && dsDrawable(shown),
+    /** The self-check's verdict for the play view: { ok: true (a table), why: null | 'checking' | 'unsafe' } */
+    status: () => ({ ok: true, why: trust.why }),
     onDepth(bytes) {
       depthNext = parseDepth(bytes);
     },
@@ -744,6 +767,48 @@ function worldDs(host, t, gfx) {
       rewatch();
     },
     menuOpen: () => ui.modal(),
+    /**
+     * Diagnostics (world-e2e --calibrate): how this game draws its billboards, measured on your own sprite standing
+     * still – the foot offset (the decoded standing frame against the picture at each offset: the error per channel, a
+     * column shift ±2 tried too) and how far toward the camera (the depth buffer at your sprite's pixels against the
+     * depth of your tile moved k units toward the camera). Gives the table's billboardFoot / billboardDepth.
+     */
+    calibrate() {
+      const pic = host.picture?.();
+      const me = dsPlayer(t, shown);
+      if (!pic || !me || !shown) return { why: !pic ? 'no picture' : 'no player' };
+      const sheet = sheetFor(me.kind, me.gender);
+      const fi = dsAvatarFrame(sheet, me.facing, false, 0, 0, me.kind);
+      const foot = [];
+      let best = null;
+      for (let f = 0; f <= 9; f++) {
+        for (let dx = -2; dx <= 2; dx++) {
+          const bb = billboard(shown, me.x, me.h, me.y, sheet.w, sheet.h, f);
+          const r = bb ? measureTint(pic, sheet.frames[fi], Math.round(bb.x) + dx, Math.round(bb.y)) : null;
+          if (!r) continue;
+          if (dx === 0) foot.push([f, Math.round(r.err * 10) / 10]);
+          if (!best || r.err < best.err) best = { foot: f, dx, err: Math.round(r.err * 10) / 10, at: [Math.round(bb.x) + dx, Math.round(bb.y)], k: bb.k };
+        }
+      }
+      let depth = null;
+      if (depthNow && best) {
+        const fr = sheet.frames[fi];
+        // (the top half only: tall grass – a field effect in front of the feet – would count as the sprite's depth)
+        const ds = [];
+        for (let i = 0; i < fr.w * (fr.h >> 1); i++) {
+          if (!fr.rgba[i * 4 + 3]) continue;
+          const d = depthPixel(depthNow, best.at[0] + (i % fr.w), best.at[1] + Math.floor(i / fr.w));
+          if (d >= 0) ds.push(d);
+        }
+        ds.sort((a, b) => a - b);
+        const med = ds.length ? ds[ds.length >> 1] : null;
+        const fit = [];
+        for (let k = 0; k <= 30; k++) fit.push([k, depthAt(shown, me.x, me.h, me.y, { wbuffer: depthNow.wbuffer, toward: k })]);
+        const near = med === null ? null : fit.reduce((a, b) => (Math.abs(b[1] - med) < Math.abs(a[1] - med) ? b : a));
+        depth = { pixels: ds.length, median: med, wbuffer: depthNow.wbuffer, toward: near?.[0] ?? null, fit: fit.filter(([k]) => k % 2 === 0 || k === near?.[0]) };
+      }
+      return { game: t.id, me, frame: fi, foot, best, depth, table: { foot: t.foot, toward: t.toward } };
+    },
     trace(on) {
       if (on === true) trace = [];
       else if (on === false) trace = null;
@@ -755,7 +820,7 @@ function worldDs(host, t, gfx) {
       const now = performance.now();
       const me = dsPlayer(t, latest);
       return {
-        supported: true, game: t.id, gen: 4, enabled: cfg.enabled, follow: cfg.follow, lead: cfg.lead, drawable: dsDrawable(shown), perFrame: !!watched?.bytes,
+        supported: true, game: t.id, gen: 4, trust: { state: trust.state, samples: trust.samples, last: checkLast }, enabled: cfg.enabled, follow: cfg.follow, lead: cfg.lead, drawable: dsDrawable(shown), perFrame: !!watched?.bytes,
         local: me, ownFollower: latest?.follow?.active ? { tx: latest.follow.x >> 4, ty: latest.follow.z >> 4 } : null, shownLocal: dsPlayer(t, shown), map: latest ? dsMapKey(latest) : null, field: latest ? { field: latest.field, task: latest.task, running: latest.running, parent: latest.parent, child: latest.child, fc: latest.fc } : null,
         awayLog, lastA, aPress: { held: aPress.held, at: aPress.at, direct: aPress.direct }, ptr, watching: watched ? { ranges: watched.ranges.length, total: watched.total, bytes: !!watched.bytes } : null,
         followerKind: gfx.followers?.kind || null, drawn: drawnDebug, tint, tintErr, ...ui.debug(),

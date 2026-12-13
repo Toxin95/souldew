@@ -30,6 +30,7 @@ export const content = {
   skinCss: new Map(), // skin id → CSS text with pack: urls (resolved on first use)
   files: new Map(), // pack path → bytes (fonts, art the skins use)
   framesModule: null, // signed module text (frames.mjs) – runs only in a worker (sandbox.mjs)
+  framesBaked: [], // the same frames baked into plain data (frames/<id>.json, frames/bake.mjs) – for clients that run no pack code
   frameIds: new Set(),
   handheld: null, // "Your handheld"'s souldew+ part: { wraps: [composition], stickers: { layout, art, cut } } (web/lib/handheld)
 };
@@ -40,6 +41,7 @@ export function setContent(next) {
   content.skinCss = new Map(next?.skinCss || []);
   content.files = new Map(next?.files || []);
   content.framesModule = next?.framesModule || null;
+  content.framesBaked = next?.framesBaked || [];
   content.frameIds = new Set(next?.frameIds || []);
   content.handheld = next?.handheld || null;
   state.generation++;

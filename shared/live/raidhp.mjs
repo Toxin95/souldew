@@ -386,4 +386,35 @@ export function raidWrites(entry, read, state, v, idx, hp) {
   return x.d.writes(entry, read, state, x.T, v, idx, hp);
 }
 
+/**
+ * The trainer of the battle running now, as the game names it – for Boss sudden death (shared/modes.mjs,
+ * shared/live/bosses.mjs): Red/Blue and Crystal `class << 8 | number` (wTrainerClass, the trainer's number in it),
+ * FireRed/LeafGreen and Emerald the trainer's id (gTrainerBattleOpponent_A) – the raid reader's addresses, checked in
+ * the running games. null outside a trainer battle (a link battle, a facility's or the Safari Zone's neither) and in
+ * any other game.
+ */
+export function battleTrainerId(entry, read) {
+  if (movedGame(entry)) return null;
+  try {
+    const G = gbTable(entry);
+    if (G) {
+      if (read(G.inBattle, 1)?.[0] !== 2 || read(G.link, 1)?.[0]) return null;
+      const cls = read(G.trainerClass, 1)?.[0];
+      return cls ? (cls << 8) | (read(G.trainerNo, 1)?.[0] ?? 0) : null;
+    }
+    const T = gbaTable(entry);
+    if (!T) return null;
+    const ib = entry.inBattle ? read(hex(entry.inBattle.addr), 1)?.[0] : undefined;
+    if (ib === undefined || !(ib & hex(entry.inBattle.mask || '0x02'))) return null;
+    const tf = read(T.typeFlags, 4);
+    if (!tf) return null;
+    const flags = le32(tf);
+    if (!(flags & BT.trainer) || flags & (BT.link | BT.safari | BT.recorded | (T.facility || 0))) return null;
+    const opp = read(T.opponent, 2);
+    return opp ? le16(opp) || null : null;
+  } catch {
+    return null;
+  }
+}
+
 export const _internal = { GB_TABLES, le16, le32, bytesLE, hex };

@@ -6,9 +6,12 @@
 // same). `npm run dist` stays the ad-hoc build for development.
 //
 //   npm run dist:mac-signed                       → dist/souldew-<version>-arm64.dmg (what `npm run release` picks up)
+//   npm run dist:mac-signed -- --arch x64         → dist/souldew-<version>-x64.dmg, the Intel Mac build (its parts in
+//                                                   tools/*/darwin-x64: fetch-jre x64, build-ctr / build-native
+//                                                   --platform darwin-x64; the checks run it under Rosetta)
 //   npm run dist:mac-signed -- --out <dir>        another output folder (a dry run)
 //   npm run dist:mac-signed -- --no-notarize      signed only (quicker, for a local check – never for a release)
-//   node scripts/dist-mac-signed.mjs --verify <souldew.app> [--dmg <file>] [--roms <dir>]   only the checks (see below)
+//   node scripts/dist-mac-signed.mjs --verify <souldew.app> [--arch x64] [--dmg <file>] [--roms <dir>]   only the checks
 //
 // Needs (nothing of it in the repository):
 //   ~/.souldew-keys/developer-id.p12       the Developer ID Application certificate with its key and Apple's G2
@@ -26,7 +29,8 @@
 // name) never reaches the output: it is replaced with "<Developer ID>" in everything printed.
 //
 // The checks after the build (also on their own: --verify): codesign --verify --deep --strict, spctl (Gatekeeper),
-// stapler validate, every Mach-O file signed with the hardened runtime and the Team ID, the entitlements of the
+// stapler validate, every Mach-O file signed with the hardened runtime and the Team ID (and built for the DMG's
+// architecture – an Intel build carries no arm64 code), the entitlements of the
 // programs souldew starts, `java -version` from inside the bundle – and the app started hidden with a scratch profile:
 // its server answers, the randomizer's Java check passes, and with --roms a GBA and a DS game boot in the fast player.
 import { spawnSync, spawn } from 'node:child_process';
@@ -46,8 +50,21 @@ export const TEAM_ID = process.env.SLS_TEAM_ID || 'VWQM7SSK3D';
 const P12 = resolve(process.env.SLS_DEVID_P12 || join(homedir(), '.souldew-keys', 'developer-id.p12'));
 const PASS_FILE = resolve(process.env.SLS_DEVID_PASS_FILE || join(homedir(), '.souldew-keys', 'developer-id.p12.pass'));
 const PROFILE = process.env.SLS_NOTARY_PROFILE || 'souldew';
+/** The Mac architectures a DMG is built for (electron-builder's names); arm64 unless --arch says otherwise. */
+export const MAC_ARCHES = ['arm64', 'x64'];
+/** --arch → 'arm64' / 'x64' (throws on anything else). */
+export function macArch(value = 'arm64') {
+  if (!MAC_ARCHES.includes(value)) throw new Error(`--arch must be ${MAC_ARCHES.join(' or ')} (got ${value})`);
+  return value;
+}
 /** The programs souldew starts itself – each needs the JIT entitlements of build/entitlements.mac.inherit.plist. */
-export const CHILD_PROGRAMS = ['tools/jre/darwin-arm64/bin/java', 'tools/native/darwin-arm64/retrohost', 'tools/native/darwin-arm64/linkhost', 'tools/ctr/darwin-arm64/ctrhost'];
+export const childPrograms = (arch = 'arm64') => [`tools/jre/darwin-${arch}/bin/java`, `tools/native/darwin-${arch}/retrohost`, `tools/native/darwin-${arch}/linkhost`, `tools/ctr/darwin-${arch}/ctrhost`];
+export const CHILD_PROGRAMS = childPrograms('arm64');
+/** The architecture name `lipo -archs` prints for each. */
+export const LIPO_ARCH = { arm64: 'arm64', x64: 'x86_64' };
+/** electron-builder's names: the DMG and the folder the .app is built in (x64 has no suffix). */
+export const dmgName = (version, arch = 'arm64') => `souldew-${version}-${arch}.dmg`;
+export const appDir = (arch = 'arm64') => (arch === 'x64' ? 'mac' : `mac-${arch}`);
 export const JIT_ENTITLEMENTS = ['com.apple.security.cs.allow-jit', 'com.apple.security.cs.allow-unsigned-executable-memory', 'com.apple.security.cs.disable-library-validation'];
 
 // ---- output without the certificate's name -----------------------------------------------------------------------
@@ -142,7 +159,7 @@ function buildKeychain() {
 
 // ---- the build -----------------------------------------------------------------------------------------------------
 /** package.json's build config with signing for the release: the identity, the hardened runtime, the entitlements. */
-export function signedConfig(base, { identity, out, notarize }) {
+export function signedConfig(base, { identity, out, notarize, arch = 'arm64' }) {
   const cfg = JSON.parse(JSON.stringify(base));
   cfg.directories = { ...(cfg.directories || {}), output: out };
   cfg.mac = {
@@ -153,7 +170,7 @@ export function signedConfig(base, { identity, out, notarize }) {
     entitlements: 'build/entitlements.mac.plist',
     entitlementsInherit: 'build/entitlements.mac.inherit.plist',
     notarize: !!notarize, // electron-builder: the .app, before it goes into the DMG (APPLE_KEYCHAIN_PROFILE)
-    target: [{ target: 'dmg', arch: ['arm64'] }],
+    target: [{ target: 'dmg', arch: [macArch(arch)] }],
   };
   cfg.dmg = { ...(cfg.dmg || {}), sign: true };
   return cfg;
@@ -164,14 +181,16 @@ async function build() {
   const pkg = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
   const out = resolve(opt('out', join(root, 'dist')));
   const notarize = !has('no-notarize');
+  const arch = macArch(opt('arch', 'arm64'));
+  const plat = `darwin-${arch}`;
   // electron-builder collects the app's dependencies by walking node_modules – through a linked one (a worktree sharing
   // another's) it finds only the top level and the app ships without socket.io's own dependencies
   if (lstatSync(join(root, 'node_modules'), { throwIfNoEntry: false })?.isSymbolicLink()) throw new Error('node_modules is a link – run `npm ci` in this checkout first (the app\'s dependencies are collected from it)');
   // the same gates as `npm run dist`: the real pinned keys, the JRE, the 3DS and fast player parts (no build paths)
   run(process.execPath, ['scripts/check-pinned-keys.mjs']);
-  run(process.execPath, ['scripts/fetch-jre.mjs', 'arm64']);
-  run(process.execPath, ['scripts/build-ctr.mjs', '--check']);
-  run(process.execPath, ['scripts/build-native.mjs', '--check']);
+  run(process.execPath, ['scripts/fetch-jre.mjs', arch]);
+  run(process.execPath, ['scripts/build-ctr.mjs', '--check', '--platform', plat]);
+  run(process.execPath, ['scripts/build-native.mjs', '--check', '--platform', plat]);
   if (notarize) {
     const h = run('/usr/bin/xcrun', ['notarytool', 'history', '--keychain-profile', PROFILE], { quiet: true, allowFail: true });
     if (!h.ok) throw new Error(`The notarytool keychain profile "${PROFILE}" doesn't work: ${redact(h.out).trim().split('\n').pop()}`);
@@ -179,7 +198,7 @@ async function build() {
   const kc = buildKeychain();
   const cfgFile = join(dirname(kc.keychain), 'electron-builder.json');
   try {
-    writeFileSync(cfgFile, JSON.stringify(signedConfig(pkg.build, { identity: kc.hash, out, notarize }), null, 2));
+    writeFileSync(cfgFile, JSON.stringify(signedConfig(pkg.build, { identity: kc.hash, out, notarize, arch }), null, 2));
     const env = {
       ...process.env,
       CSC_KEYCHAIN: kc.keychain, // (the identity is looked up there only)
@@ -189,19 +208,19 @@ async function build() {
     delete env.CSC_LINK; // (never a certificate from somewhere else)
     delete env.CSC_NAME;
     const builder = join(root, 'node_modules', '.bin', 'electron-builder');
-    await stream(builder, ['--mac', 'dmg', '--arm64', '--config', cfgFile, '--publish', 'never'], { env });
+    await stream(builder, ['--mac', 'dmg', `--${arch}`, '--config', cfgFile, '--publish', 'never'], { env });
   } finally {
     kc.remove();
   }
-  const dmg = join(out, `souldew-${pkg.version}-arm64.dmg`);
-  const app = join(out, 'mac-arm64', 'souldew.app');
+  const dmg = join(out, dmgName(pkg.version, arch));
+  const app = join(out, appDir(arch), 'souldew.app');
   if (!existsSync(dmg) || !existsSync(app)) throw new Error(`The build left no ${dmg} / ${app}`);
   if (notarize) {
     // the DMG itself (the app inside was notarized and stapled before it went in)
     await stream('/usr/bin/xcrun', ['notarytool', 'submit', dmg, '--keychain-profile', PROFILE, '--wait']);
     run('/usr/bin/xcrun', ['stapler', 'staple', dmg]);
   }
-  await verify(app, { dmg, notarized: notarize, roms: opt('roms') });
+  await verify(app, { dmg, notarized: notarize, roms: opt('roms'), arch });
   say(`\n✓ ${dmg}\n  signed (Developer ID, team ${TEAM_ID})${notarize ? ', notarized and stapled' : ' – NOT notarized (--no-notarize)'}`);
 }
 
@@ -218,6 +237,22 @@ const isMachO = (file) => {
     return false;
   }
 };
+/**
+ * Real Mach-O code for the architecture check: Java's .class files (the randomizer bridge) begin with 0xCAFEBABE as well –
+ * the fat header's magic. A fat file's next word is its slice count (a handful), a class file's its version (≥ 45).
+ */
+export function isJavaClass(head) {
+  return head.length >= 8 && head.readUInt32BE(0) === 0xcafebabe && head.readUInt32BE(4) >= 45;
+}
+const fileHead = (file) => {
+  const fd = openSync(file, 'r');
+  try {
+    const b = Buffer.alloc(8);
+    return b.subarray(0, readSync(fd, b, 0, 8, 0));
+  } finally {
+    closeSync(fd);
+  }
+};
 function machOFiles(dir, list = []) {
   for (const name of readdirSync(dir)) {
     const p = join(dir, name);
@@ -230,7 +265,8 @@ function machOFiles(dir, list = []) {
 }
 
 /** Everything that must hold for a release build (throws on the first problem). */
-export async function verify(app, { dmg = null, notarized = true, roms = null } = {}) {
+export async function verify(app, { dmg = null, notarized = true, roms = null, arch = 'arm64' } = {}) {
+  macArch(arch);
   say('\n— checks —');
   run('/usr/bin/codesign', ['--verify', '--deep', '--strict', '--verbose=2', app]);
   // every Mach-O file: signed by the team, hardened runtime, a secure timestamp
@@ -242,17 +278,29 @@ export async function verify(app, { dmg = null, notarized = true, roms = null } 
     if (!d.includes(`TeamIdentifier=${TEAM_ID}`)) throw new Error(`${rel}: not signed by team ${TEAM_ID}`);
     if (!/flags=0x[0-9a-f]*\(.*runtime.*\)/.test(d) && !/Runtime Version=/.test(d)) throw new Error(`${rel}: no hardened runtime`);
     if (!/Timestamp=/.test(d)) throw new Error(`${rel}: no secure timestamp`);
+    // built for the DMG's architecture: an Intel build must not carry arm64 code (nor fail on an Intel Mac for a
+    // missing slice); the arm64 build ships one universal file (MoltenVK, as Azahar has it) – named, not refused
+    if (isJavaClass(fileHead(f))) {
+      n++;
+      continue;
+    }
+    const archs = run('/usr/bin/lipo', ['-archs', f], { quiet: true }).out.trim().split(/\s+/);
+    if (!archs.includes(LIPO_ARCH[arch])) throw new Error(`${rel}: no ${LIPO_ARCH[arch]} code (${archs.join(', ')})`);
+    if (archs.length > 1) {
+      if (arch === 'x64') throw new Error(`${rel}: not ${LIPO_ARCH[arch]} only (${archs.join(', ')})`);
+      say(`(${rel}: ${archs.join(' + ')})`);
+    }
     n++;
   }
-  say(`${n} Mach-O files: team ${TEAM_ID}, hardened runtime, timestamp ✓`);
+  say(`${n} Mach-O files: team ${TEAM_ID}, hardened runtime, timestamp, ${LIPO_ARCH[arch]}${arch === 'x64' ? ' only' : ''} ✓`);
   // the programs souldew starts: their JIT entitlements
-  for (const rel of CHILD_PROGRAMS) {
+  for (const rel of childPrograms(arch)) {
     const f = join(app, 'Contents', 'Resources', rel);
     if (!existsSync(f)) throw new Error(`${rel} is missing from the app`);
     const ent = run('/usr/bin/codesign', ['-d', '--entitlements', ':-', f], { quiet: true }).out;
     for (const k of JIT_ENTITLEMENTS) if (!ent.includes(k)) throw new Error(`${rel}: entitlement ${k} missing`);
   }
-  say(`entitlements of ${CHILD_PROGRAMS.map((p) => basename(p)).join(', ')} ✓`);
+  say(`entitlements of ${childPrograms(arch).map((p) => basename(p)).join(', ')} ✓`);
   if (notarized) {
     run('/usr/sbin/spctl', ['-a', '-vv', '-t', 'exec', app]);
     run('/usr/bin/xcrun', ['stapler', 'validate', app]);
@@ -261,10 +309,10 @@ export async function verify(app, { dmg = null, notarized = true, roms = null } 
       run('/usr/bin/xcrun', ['stapler', 'validate', dmg]);
     }
   }
-  // the bundled Java starts under the hardened runtime
-  const java = run(join(app, 'Contents', 'Resources', 'tools', 'jre', 'darwin-arm64', 'bin', 'java'), ['-version']).out;
+  // the bundled Java starts under the hardened runtime (the Intel one under Rosetta on an Apple Silicon Mac)
+  const java = run(join(app, 'Contents', 'Resources', 'tools', 'jre', `darwin-${arch}`, 'bin', 'java'), ['-version']).out;
   say(`java -version from the bundle: ${java.split('\n')[0]}`);
-  await launchCheck(app, { roms });
+  await launchCheck(app, { roms, arch });
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -279,7 +327,7 @@ const portOpen = (port) => new Promise((r) => {
  * keychain item, no sign-in, muted – then asked through its server: the Java check, the randomizer on a GBA game, and a
  * GBA and a DS game in the fast player (the signed host and cores). Quit at the end.
  */
-async function launchCheck(app, { roms = null } = {}) {
+async function launchCheck(app, { roms = null, arch = 'arm64' } = {}) {
   const profile = mkdtempSync(join(tmpdir(), 'souldew-verify-'));
   const config = { onboarded: true, lang: 'en', playerName: 'Lena', bootAnimation: false, sounds: false, presence: false, volume: 0, ...(roms ? { libraryFolders: [resolve(roms)] } : {}) };
   writeFileSync(join(profile, 'config.json'), JSON.stringify(config));
@@ -309,7 +357,10 @@ async function launchCheck(app, { roms = null } = {}) {
     }
     if (!status) throw new Error('the app\'s server didn\'t answer');
     if (!status.java?.ok || !status.java.bundled) throw new Error(`the app's Java check: ${JSON.stringify(status.java)}`);
-    say(`started hidden, server on ${port}, Java ${status.java.version} (bundled) ✓`);
+    // the app runs as the DMG's architecture (an Intel build under Rosetta here) and finds its own 3DS part
+    if (status.arch !== arch) throw new Error(`the app runs as ${status.arch}, not ${arch}`);
+    if (!status.ctr?.ok || !status.ctr.liveMemory) throw new Error(`the app's 3DS part: ${JSON.stringify(status.ctr)}`);
+    say(`started hidden (${status.arch}), server on ${port}, Java ${status.java.version} (bundled), 3DS part with live data ✓`);
     if (!roms) return say('(no --roms: games not booted)');
     let lib = null;
     for (let i = 0; i < 60; i++) {
@@ -359,7 +410,7 @@ async function launchCheck(app, { roms = null } = {}) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const target = opt('verify');
-  (target ? verify(resolve(target), { dmg: opt('dmg'), notarized: !has('no-notarize'), roms: opt('roms') }) : build()).catch((e) => {
+  (target ? verify(resolve(target), { dmg: opt('dmg'), notarized: !has('no-notarize'), roms: opt('roms'), arch: macArch(opt('arch', 'arm64')) }) : build()).catch((e) => {
     console.error(`\n✗ ${redact(e.message)}`);
     process.exit(1);
   });

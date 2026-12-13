@@ -172,15 +172,22 @@ export function createSession({ store, port, fetchImpl = fetch, env = process.en
   }
 
   /** One request to the service. No answer → { status: 0 }. The body is parsed JSON or {} (never followed redirects). */
-  async function raw(path, { method = 'GET', token, json, timeout = 15000 } = {}) {
-    const headers = { Accept: 'application/json' };
+  // bytes: a raw body (application/octet-stream, the pinboard's pictures); binary: { max } – a successful answer is
+  // read as bytes (≤ max, else status 502) into `buf`, errors stay JSON
+  async function raw(path, { method = 'GET', token, json, bytes, binary = null, timeout = 15000 } = {}) {
+    const headers = { Accept: binary ? 'image/*, application/json' : 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (json !== undefined) headers['Content-Type'] = 'application/json';
+    if (bytes !== undefined) headers['Content-Type'] = 'application/octet-stream';
     let r;
     try {
-      r = await fetchImpl(`${base}${path}`, { method, headers, redirect: 'error', signal: AbortSignal.timeout(timeout), body: json !== undefined ? JSON.stringify(json) : undefined });
+      r = await fetchImpl(`${base}${path}`, { method, headers, redirect: 'error', signal: AbortSignal.timeout(timeout), body: bytes !== undefined ? bytes : json !== undefined ? JSON.stringify(json) : undefined });
     } catch {
       return { status: 0, body: {}, headers: null };
+    }
+    if (binary && r.status >= 200 && r.status < 300) {
+      const buf = await readCappedBody(r, binary.max).catch(() => null);
+      return buf ? { status: r.status, body: {}, buf, headers: r.headers } : { status: 502, body: {}, headers: r.headers };
     }
     let body = {};
     try {
@@ -377,3 +384,28 @@ export function errorCode(body) {
   const c = body?.error?.code;
   return typeof c === 'string' && /^[a-z_]{1,40}$/.test(c) ? c : null;
 }
+
+/** A response body as a Buffer, null once it is longer than max (Content-Length or not). */
+async function readCappedBody(r, max) {
+  const len = Number(r.headers.get('content-length'));
+  if (Number.isFinite(len) && len > max) return null;
+  const reader = r.body?.getReader?.();
+  if (!reader) {
+    const b = Buffer.from(await r.arrayBuffer());
+    return b.length > max ? null : b;
+  }
+  const parts = [];
+  let n = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    n += value.length;
+    if (n > max) {
+      reader.cancel().catch(() => {});
+      return null;
+    }
+    parts.push(value);
+  }
+  return Buffer.concat(parts);
+}
+

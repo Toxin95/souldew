@@ -86,3 +86,13 @@ html[data-theme='contrast'] .set-elsewhere { border-top-color: var(--edge); }
 div.field.ui-scale { display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: var(--ink-2); }
 .ui-scale-seg button { padding: 6px 12px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ui-scale .warn-text { color: var(--warn-ink); }
+
+/* Storage (views/settings/storage.mjs): each part with a bar of its share, the clean-up button at the end of its row */
+.store-table td { vertical-align: middle; padding-top: 9px; padding-bottom: 9px; }
+.store-table td:first-child { width: 46%; }
+.store-table .tiny { margin-top: 2px; max-width: 46ch; }
+.store-table td.store-bar { width: 22%; vertical-align: middle; }
+.store-bar i { display: block; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--crs) 70%, var(--shell-3)); }
+.store-table td.num { text-align: right; white-space: nowrap; color: var(--ink-2); }
+.store-act { width: 1%; white-space: nowrap; text-align: right; }
+@container (max-width: 560px) { .store-bar { display: none; } }

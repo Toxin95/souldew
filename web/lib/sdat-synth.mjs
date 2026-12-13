@@ -573,9 +573,12 @@ export class SseqPlayer {
  * their key appears and run on silently at 1×, so during fast-forward the music is where the game's would be.
  */
 export class SdatSynth {
-  constructor(sampleRate, { gain = 1, fade = 0.35 } = {}) {
+  constructor(sampleRate, { gain = 1, fade = 0.35, gainOf = null } = {}) {
     this.sr = sampleRate;
-    this.gain = gain;
+    this.gain = gain; // a song's level when gainOf has none for it
+    // The level per song (key → factor or null): the turbo mixer measures how loud the game plays each song at 1× and
+    // matches the synthesized song to it (turboaudio.mjs LevelMatch) – the game's own mix varies from song to song.
+    this.gainOf = gainOf;
     this.packs = new Map(); // key → pack (the latest few)
     this.waves = new Map(); // uid → decoded sample, shared by the songs that use it
     this.cur = null; // { key, player, g, s }
@@ -632,8 +635,24 @@ export class SdatSynth {
         player.render(scratch, scratch, 0, n, 0);
       }
     }
-    this.cur = { key, player, g: this.old ? 0 : 1, s: this.old ? 1 / this.fadeLen : 0 };
+    this.cur = { key, player, g: this.old ? 0 : 1, s: this.old ? 1 / this.fadeLen : 0, k: this.levelOf(key), age: Math.max(0, late) };
     this.pendingKey = null;
+  }
+
+  /** The level song `key` plays at (the measured one, else the default). */
+  levelOf(key) {
+    const g = this.gainOf?.(key);
+    return Number.isFinite(g) && g > 0 ? g : this.gain;
+  }
+
+  /**
+   * The song playing now, at unit level, as the last render() made it – for the mixer's level measurement – or null
+   * while two songs crossfade (or none plays). { key, l, r, age (samples it has played) }.
+   */
+  tap() {
+    const v = this.cur;
+    if (!v || this.old || v.s !== 0 || v.g !== 1 || !this.tmpL) return null;
+    return { key: v.key, l: this.tmpL, r: this.tmpR, age: v.age };
   }
 
   /** Adds n samples of music (× level) into outL/outR; level is the mixer's fade for the synth (0 = silent). */
@@ -649,8 +668,13 @@ export class SdatSynth {
       const R = this.tmpR;
       L.fill(0, 0, n);
       R.fill(0, 0, n);
-      v.player.render(L, R, 0, n, this.gain);
+      v.player.render(L, R, 0, n, 1);
+      v.age = (v.age || 0) + n;
+      // (the song's level glides over the block when the measurement moved it – no step)
+      const k0 = v.k ?? this.gain;
+      const k1 = (v.k = this.levelOf(v.key));
       if (level <= 0 && v.s === 0) continue; // runs on silently, in time with the game
+      const dk = (k1 - k0) / n;
       for (let i = 0; i < n; i++) {
         if (v.s) {
           v.g += v.s;
@@ -662,7 +686,7 @@ export class SdatSynth {
             v.s = 0;
           }
         }
-        const g = v.g * level;
+        const g = v.g * level * (k0 + dk * (i + 1));
         outL[i] += L[i] * g;
         outR[i] += R[i] * g;
       }

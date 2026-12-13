@@ -7,8 +7,23 @@
 // Status per feature: 'yes' (can read / confirmed), 'partial' (part of it: types without their matchups), 'wait' (can
 // read, not confirmed yet), 'no' (can't – hidden).
 import { findEntry } from './parse.mjs';
+import { gbLiveEntry } from './romwram.mjs';
+import { battleOk } from './selfcheck.mjs';
 
 export const FEATURES = ['party', 'items', 'moves', 'location', 'battle', 'catch', 'types', 'caps'];
+
+/**
+ * The memory table entry the live readers will use for a ROM (romData result): findEntry by its whole header – a Game
+ * Boy cart of another language only with the addresses its own code confirms (shared/live/romwram.mjs gbLiveEntry).
+ * → { entry, why } (entry null: no live reading – `why` says why).
+ */
+export function romEntry(rom, addresses) {
+  const h = rom?.header;
+  if (!h?.system) return { entry: null, why: 'header' };
+  const found = findEntry(addresses, { platform: h.system, code: h.code, title: h.title, titleId: h.titleId, region: h.region, checksum: h.checksum, lang: h.lang });
+  if ((h.system === 'gb' || h.system === 'gbc') && found) return gbLiveEntry(found, rom, null);
+  return { entry: found, why: found ? null : h.region === 0 || h.lang === 'jp' ? 'japan' : 'noEntry' };
+}
 
 /**
  * From the ROM data alone. `rom` = romData() result (header, species, data, types, caps, items, moves, vanilla),
@@ -16,14 +31,23 @@ export const FEATURES = ['party', 'items', 'moves', 'location', 'battle', 'catch
  * the unmodified Gen 1/2/5 games). → { party, items, moves, location, battle, catch, types, caps } of 'yes'|'partial'|'no'.
  */
 export function romFeatures(rom, addresses, { curatedCaps = false } = {}) {
+  return featureBase(rom, addresses, { curatedCaps }).f;
+}
+
+/** romFeatures with the entry it went by and why everything is off when it is. */
+function featureBase(rom, addresses, { curatedCaps = false } = {}) {
   const out = Object.fromEntries(FEATURES.map((f) => [f, 'no']));
   const h = rom?.header;
-  if (!h?.system) return out;
-  const entry = findEntry(addresses, { platform: h.system, code: h.code, title: h.title, titleId: h.titleId });
+  if (!h?.system) return { f: out, entry: null, why: 'header' };
+  const { entry, why } = romEntry(rom, addresses);
   const gen = entry?.gen || { gb: 1, gbc: 2, gba: 3, nds: 4 }[h.system];
   const expanded = rom.species?.engine === 'expanded';
   // the team: a memory table entry, and for an expanded GBA engine its species table (else "not supported")
-  if (!entry || (expanded && !rom.species?.map)) return out;
+  if (!entry) return { f: out, entry: null, why: why || 'noEntry' };
+  if (expanded && !rom.species?.map) return { f: out, entry, why: 'expanded' };
+  // a scan of a modified ROM that failed (too slow on a weak PC, ticket #52): nothing is known of what it changed – it
+  // isn't read as the game it was built from
+  if (rom.failed && !rom.vanilla) return { f: out, entry, why: 'failed' };
   out.party = 'yes';
   out.catch = 'yes';
   // held items, by name: none in Gen 1, Gen 2's aren't named (the app has no names for them); an expanded engine numbers
@@ -41,7 +65,84 @@ export function romFeatures(rom, addresses, { curatedCaps = false } = {}) {
   // level caps: a curated list, or caps read from the game's trainers – and its badges must be readable live (an
   // expanded engine's only through the badge flags its own scripts name)
   // (so must a decomp hack whose RAM moved – romloc.mjs gen3RamMoved – whose badges are read like an expanded engine's)
-  out.caps = curatedCaps || (rom.caps && (!(expanded || rom.data?.maps3?.moved) || Number.isInteger(rom.caps.badgeFlags))) ? 'yes' : 'no';
+  // (a DS hack whose species are mapped by name – Boundless Black 2 – keeps its base game's badges: no flags needed)
+  const flagsOnly = (expanded && h.system === 'gba') || rom.data?.maps3?.moved;
+  out.caps = curatedCaps || (rom.caps && (!flagsOnly || Number.isInteger(rom.caps.badgeFlags))) ? 'yes' : 'no';
+  return { f: out, entry, why: null };
+}
+
+// ---- how sure souldew is, feature by feature ------------------------------------------------------------------------
+// 'verified': seen reading this very game live (shared/data/verified.json – scripts/build-verified.mjs from
+//   docs/TESTED_GAMES.md: only what was run); 'derived': worked out by souldew itself – from the ROM (its place names,
+//   types, trainers' levels) or by finding the data in memory (another language's team searched for, a hack's moved
+//   RAM confirmed by its code) –, every read checked as it comes (shared/live/selfcheck.mjs); 'table': the memory table's
+//   addresses (pret's symbol files, the community's RAM maps), not run by souldew in this game yet; 'unsure': the
+//   session's self-check failed (the play view only); 'off': not read for this game (`why`).
+export const LEVELS = ['verified', 'derived', 'table', 'unsure', 'off'];
+
+/** What the UI says of a level: 'checked' (verified), 'recognised' (derived, table – not checked yet), 'unsure', 'off'. */
+export const shownAs = (level) => (level === 'verified' ? 'checked' : level === 'derived' || level === 'table' ? 'recognised' : level);
+
+/**
+ * Each feature's confidence: { feature: { level, why? } }. `rom`, `addresses`, `curatedCaps` as for romFeatures;
+ * `verified` = shared/data/verified.json; `hackId` = the catalog hack the ROM is (its own verified entry – a hack is never
+ * "checked" by its base game's); `randomized`: the ROM is an original randomized by souldew's own randomizer (a run's
+ * – shared/restart.mjs pairRandoOk), which keeps the game's memory layout: checked where the original is.
+ */
+export function featureConfidence(rom, addresses, { curatedCaps = false, verified = null, hackId = null, randomized = false } = {}) {
+  const { f, entry, why } = featureBase(rom, addresses, { curatedCaps });
+  const id = String(entry?.id || '');
+  // a retail ROM of exactly this entry (no relative found by searching, no other language) and of a cart that was
+  // played (verified.json `codes` – firered_eu stands for four languages, one was played), or the catalog hack
+  const v = verified?.games?.[id];
+  const cart = !v?.codes || v.codes.includes(String(rom?.header?.code || '').toUpperCase());
+  // (a 3DS game has no checksum souldew checks – a 1–4 GB cartridge image: the cart by its product code)
+  const retail = (rom?.vanilla || randomized || rom?.header?.system === '3ds') && entry && !id.includes('~') && !entry.confirm && !entry.scanOnly;
+  const seen = hackId ? verified?.hacks?.[hackId] : retail && cart ? v : null;
+  const moved = !!entry && (id.includes('~') || !!entry.scanOnly || !!entry.confirm || !!entry.wram || (!rom?.vanilla && !!rom?.wram)
+    || rom?.species?.engine === 'expanded' || !!rom?.data?.maps3?.moved);
+  const gen = entry?.gen || 0;
+  const out = {};
+  for (const k of FEATURES) {
+    if (f[k] === 'no') {
+      out[k] = { level: 'off', why: why || offWhy(k, { gen, entry, rom }) };
+      continue;
+    }
+    if (seen?.features?.includes(k)) {
+      out[k] = { level: 'verified' };
+      continue;
+    }
+    // from the ROM itself: its place names (Gen 3+), types, the level caps read from its trainers
+    const fromRom = (k === 'location' && gen >= 3 && !!rom?.data) || (k === 'types' && !!rom?.types?.species) || (k === 'caps' && !curatedCaps && !!rom?.caps);
+    out[k] = { level: fromRom || moved ? 'derived' : 'table' };
+  }
+  return out;
+}
+
+/** Why a feature is off when the game itself is read. */
+function offWhy(k, { gen, entry, rom }) {
+  if (k === 'items') return gen <= 2 ? 'gen' : 'items';
+  if (k === 'location') return 'noPlaces';
+  if (k === 'battle') return 'noBattle';
+  if (k === 'types') return 'noTypes';
+  if (k === 'caps') return rom?.caps ? 'badges' : 'noCaps';
+  return entry ? 'other' : 'noEntry';
+}
+
+/**
+ * The session's confidence: the ROM's (featureConfidence) with what the self-check found (SelfCheck.status() – a
+ * feature that failed its checks is 'unsure', `why` from the check) and what the readers confirmed (FeatureCheck
+ * status: a feature turned down there is 'off').
+ */
+export function sessionConfidence(base, live = null, self = null) {
+  if (!base) return null;
+  const out = {};
+  for (const k of FEATURES) {
+    const b = base[k] || { level: 'off' };
+    if (b.level !== 'off' && self?.status?.[k] === 'unsure') out[k] = { level: 'unsure', why: self.why?.[k] || 'check' };
+    else if (b.level !== 'off' && live?.[k] === 'no') out[k] = { level: 'off', why: 'live' };
+    else out[k] = b;
+  }
   return out;
 }
 
@@ -92,10 +193,10 @@ export class FeatureCheck {
   }
 
   /** A battle read (readLiveBattle()): an opponent with a sane level and HP confirms it. */
-  noteBattle(fight) {
-    const e = fight?.enemy;
-    if (!e) return;
-    if (!(e.level >= 1 && e.level <= 100) || !(e.maxHp > 0 && e.hp <= e.maxHp)) this._fail('battle', 'an opponent with impossible numbers');
+  noteBattle(fight, gen = 0) {
+    if (!fight?.enemy) return;
+    // (shared/live/selfcheck.mjs battleOk: level 1–100, HP within 1–999, a species of the generation)
+    if (!battleOk(fight, gen).ok) this._fail('battle', 'an opponent with impossible numbers');
     else this._good('battle');
   }
 

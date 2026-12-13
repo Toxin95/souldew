@@ -6,8 +6,8 @@
   <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
   <link rel="stylesheet" href="/assets/fonts/fonts.css" />
   <style>
-    /* Stream overlay (OBS browser source). One widget per URL – ?w=team|card|counters|where|alerts|stats – built in
-       the app under Stream. Transparent by default; souldew's palette and type, readable over any game. */
+    /* Stream overlay (OBS browser source). One widget per URL – ?w=team|card|counters|where|alerts|stats, and the
+       challenge modes' modes|roulette|bomb|lottery|boss|blame (web/overlay-modes.mjs) – built in the app under Stream. Transparent by default; souldew's palette and type, readable over any game. */
     :root {
       --ink: #ebe6da; --ink-2: #b9b5ab; --ink-3: #8f8b83; --tri: #6fb39b; --cir: #dc7268; --warn: #e1b05a; --gold: #f0c75e;
       --p1: #7f9ddb; --p2: #c98bbf; --p3: #b3c770; --p4: #a993e6;
@@ -339,7 +339,8 @@
   <div id="popups" class="popups" aria-live="polite"></div>
   <div id="net" class="net" hidden></div>
   <script type="module">
-    import { teamOf, groupsOf, countersOf, alertsBetween, pickSlots, playTimeText, overlayRun, overlayBox, escHtml, slotVar, TEAM_SLOTS, WIDGETS } from '/shared/overlay.mjs';
+    import { teamOf, groupsOf, countersOf, alertsBetween, pickSlots, playTimeText, overlayRun, overlayBox, escHtml, slotVar, TEAM_SLOTS, WIDGETS, MODE_WIDGETS } from '/shared/overlay.mjs';
+    import { modeWidgets, MODE_CSS } from '/overlay-modes.mjs';
     import { coffeeTexts, COFFEE_URL, COFFEE_CORNERS, DEFAULT_CORNER } from '/shared/coffee.mjs';
     import { qrMatrix, qrPath } from '/shared/qr.mjs';
 
@@ -502,6 +503,9 @@
       return el;
     };
     const lastMons = new Map(); // key → mon, for the level-up hop
+    // the challenge modes' widgets and alerts (web/overlay-modes.mjs)
+    document.head.insertAdjacentHTML('beforeend', `<style>${MODE_CSS}</style>`);
+    const MW = modeWidgets({ lang, esc, fill, spriteSrc, species, nameOf, acc, opt, shell });
 
     function renderTeam(wrap, slots) {
       const groups = groupsOf(S, slots).slice(0, 6 * slots.length);
@@ -723,6 +727,7 @@
       else if (opt.w === 'counters') renderCounters(ensure('counters'), slots);
       else if (opt.w === 'where') renderWhere(ensure('where'), slots);
       else if (opt.w === 'stats') renderStats(ensure('stats'), slots);
+      else if (MODE_WIDGETS.includes(opt.w)) MW.render(opt.w, ensure(opt.w), S, slots);
       painted = true;
     }
 
@@ -730,6 +735,8 @@
     const queue = [];
     let showing = 0;
     function alertHtml(a) {
+      const mode = MW.alertHtml(a, S);
+      if (mode) return mode;
       const who = esc(nameOf(a.slot));
       const img = (id, shiny) => (id ? `<img src="${spriteSrc(id, shiny)}" alt="" />` : '');
       if (a.type === 'death') {
@@ -756,7 +763,7 @@
           <span class="big">${fill(L.levelT, { name: esc(a.nick || species(a.species)), n: a.level })}</span><span class="small">${who}</span></span>`];
       }
       const won = a.state === 'won';
-      return [`run${won ? ' won' : ''}`, `<span class="tx"><span class="kick">${esc(L.runK)}</span><span class="big">${esc(won ? L.runWon : a.state === 'failed' ? L.runFailed : L.runEnded)}</span><span class="small">${esc(S.name)}</span></span>`];
+      return [`run${won ? ' won' : ''}`, `<span class="tx"><span class="kick">${esc(L.runK)}</span><span class="big">${esc(won ? L.runWon : a.state === 'failed' ? L.runFailed : L.runEnded)}</span><span class="small">${[esc(MW.runText(a.reason)), esc(S.name)].filter(Boolean).join(' · ')}</span></span>`];
     }
     function nextAlert() {
       if (showing >= 3 || !queue.length) return;
@@ -768,7 +775,7 @@
       alertsEl.append(el);
       showing++;
       chime(a.type);
-      const stay = a.type === 'death' || a.type === 'run' ? 8000 : 5500;
+      const stay = ['death', 'run', 'bomb', 'link', 'roulette'].includes(a.type) ? 8000 : 5500;
       setTimeout(() => {
         el.classList.add('out');
         setTimeout(() => {
@@ -802,12 +809,15 @@
           evolve: [[440, 0, 0.07], [554, 0.07, 0.07], [659, 0.14, 0.07], [880, 0.21, 0.07], [1109, 0.28, 0.07], [1319, 0.35, 0.3]],
           level: [[659, 0, 0.08], [988, 0.09, 0.2]],
           run: [[294, 0, 0.3], [277, 0.3, 0.3], [262, 0.6, 0.3], [247, 0.9, 0.8]],
+          roulette: [[784, 0, 0.05], [698, 0.07, 0.05], [784, 0.14, 0.05], [698, 0.21, 0.05], [880, 0.3, 0.08], [1175, 0.4, 0.3]],
+          bomb: [[220, 0, 0.12], [165, 0.1, 0.18], [110, 0.24, 0.5]],
+          link: [[523, 0, 0.12], [415, 0.14, 0.12], [349, 0.28, 0.4]],
         }[type] || [];
         const t0 = ac.currentTime + 0.02;
         for (const [f, at, len] of seq) {
           const o = ac.createOscillator();
           const g = ac.createGain();
-          o.type = type === 'death' || type === 'run' ? 'triangle' : 'square';
+          o.type = ['death', 'run', 'link'].includes(type) ? 'triangle' : type === 'bomb' ? 'sawtooth' : 'square';
           o.frequency.value = f;
           g.gain.setValueAtTime(0, t0 + at);
           g.gain.linearRampToValueAtTime(1, t0 + at + 0.01);
@@ -890,6 +900,7 @@
       seen.clear();
       lastMons.clear();
       lastCounts = {};
+      MW.reset();
       queue.length = 0;
       root.innerHTML = '';
     }

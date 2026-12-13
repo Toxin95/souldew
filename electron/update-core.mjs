@@ -174,6 +174,27 @@ export async function fetchFeed(url, { timeoutMs = 15000, allowLocal = false, fe
 }
 
 /**
+ * fetchFeed over several addresses in order (shared/update.mjs feedUrlsFrom): the first feed that downloads and verifies
+ * wins. Every address but the last gets a short timeout, so an unreachable counting server costs a few seconds, not a
+ * failed check. When all fail, the last address's error is reported (GitHub's – the one Settings has always shown).
+ */
+export async function fetchFirstFeed(urls, opts = {}) {
+  const list = (urls || []).filter(Boolean);
+  if (!list.length) throw fail('HTTP', 'No update address');
+  let last = null;
+  for (let i = 0; i < list.length; i++) {
+    const lastOne = i === list.length - 1;
+    try {
+      return await fetchFeed(list[i], lastOne ? opts : { ...opts, timeoutMs: Math.min(opts.timeoutMs || 15000, 6000) });
+    } catch (e) {
+      if (e?.code === 'NO_KEY') throw e; // nothing can be verified – no other address changes that
+      last = e;
+    }
+  }
+  throw last;
+}
+
+/**
  * Streams the download (DMG / installer) to `dest` while hashing it, with progress callbacks, a timeout for the first byte and
  * an idle timeout between chunks. The file only appears at `dest` after size and sha256 matched.
  */

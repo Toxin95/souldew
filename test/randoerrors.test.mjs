@@ -217,3 +217,61 @@ test('the randomizer\'s answer never waits for its working folder to go (Windows
   const bridge = src.slice(src.indexOf('export function runBridge'), src.indexOf('\n}\n', src.indexOf('export function runBridge')));
   assert.doesNotMatch(bridge, /rmSync\(/);
 });
+
+test('inspect (#78): the wizard tells a check that ran out of time or memory from a game the randomizer can\'t read', async () => {
+  const { missingToolNow } = await import('../server/lib/toolchain.mjs');
+  const failing = (e) => async () => { throw e; };
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    const timeout = await inspectRom('/g.nds', { gen: 5, run: failing(Object.assign(new Error('Randomizer error: timed out after 180 s'), { code: 'timeout' })) });
+    const memory = await inspectRom('/g.nds', { gen: 5, run: failing(Object.assign(new Error('Randomizer error: OutOfMemoryError'), { code: 'memory' })) });
+    const bad = await inspectRom('/g.nds', { gen: 5, run: failing(bridgeFailure()) });
+    for (const r of [timeout, memory, bad]) assert.equal(r.unsupported, true);
+    // (where Java or the randomizer is missing, that is what the wizard says instead – the game may be fine)
+    if (!missingToolNow()) assert.deepEqual([timeout.reason, memory.reason, bad.reason], ['timeout', 'memory', 'unreadable']);
+    assert.ok(!JSON.stringify([timeout, memory, bad]).includes('180 s'), 'the bridge\'s own words stay on the server');
+  } finally {
+    console.warn = warn;
+  }
+  const wizard = readFileSync(new URL('../web/views/soullink.mjs', import.meta.url), 'utf8');
+  // each cause its own words – "try again" where that can help, with a button for it; "can't read this copy" otherwise
+  assert.match(wizard, /inspect\.info\?\.reason === 'timeout' && !hackNoUpr \? t\('new\.checkTimeout'/);
+  assert.match(wizard, /inspect\.info\?\.reason === 'memory' && !hackNoUpr \? t\('new\.checkMemory'/);
+  assert.match(wizard, /inspect\.info\?\.reason === 'unreadable' && !hackNoUpr \? \(solo \? t\('new\.unreadableSolo'/);
+  assert.match(wizard, /onClick=\$\{\(\) => setRecheck\(\(n\) => n \+ 1\)\}>\n\s+<\$\{Icon\} name="reset" size=\$\{14\} \/>\$\{t\('new\.checkAgain', 'Check again'\)\}/);
+  assert.match(wizard, /\}, \[rom\?\.id, patchId, recheck\]\);/);
+  // "Save diagnostics" keeps the reason (it read the answer's top level before, where there's no reason – nothing was kept)
+  assert.match(wizard, /const i = r\?\.info;/);
+  assert.match(wizard, /diag\('rando', \{ type: 'inspect',[^}]*reason: i\?\.unsupported \? i\.reason \|\| null : null,/);
+  assert.doesNotMatch(wizard, /r\?\.reason === 'randoCrash'/);
+  const en = JSON.parse(readFileSync(new URL('../web/i18n/en.json', import.meta.url), 'utf8'));
+  for (const lang of ['de', 'fr', 'es', 'it']) {
+    const d = JSON.parse(readFileSync(new URL(`../web/i18n/${lang}.json`, import.meta.url), 'utf8'));
+    for (const k of ['new.checkTimeout', 'new.checkMemory', 'new.unreadable', 'new.unreadableSolo', 'new.checkAgain']) assert.ok(d[k] && en[k], `${lang}: ${k}`);
+  }
+});
+
+test('a build the randomizer stops says so under the build button, and the wizard stays open (#104)', () => {
+  // the answer the page gets (ORAS on Windows: 422 'randoFailed') reads as the translated text, not "HTTP 422"
+  const e = randomizerError(bridgeFailure('java.lang.NullPointerException: Cannot read field "baseForme" because "enc.pokemon" is null'));
+  const shown = serverErrorText(errorBody(e), e.status);
+  assert.equal(e.code, 'randoFailed');
+  assert.match(shown, /Try another preset, or play without the randomizer\. \(Randomizer error: NullPointerException\)/);
+  const wizard = readFileSync(new URL('../web/views/soullink.mjs', import.meta.url), 'utf8');
+  // the message sits under the button that was clicked (the one at the top of the long wizard was out of sight) and
+  // scrolls into view; an alert, so a screen reader reads it too
+  const comp = wizard.slice(wizard.indexOf('export function BuildError'), wizard.indexOf('\n}\n', wizard.indexOf('export function BuildError')));
+  assert.match(comp, /scrollIntoView/);
+  assert.match(comp, /class="warning error" role="alert" ref=\$\{ref\}/);
+  for (const button of ["t('new.create', 'Create SoulLink')}</button>\n      </div>\n", "t('join.build', 'Build my game & join')}</button></div>\n"]) {
+    const at = wizard.indexOf(button);
+    assert.ok(at > 0, button);
+    assert.match(wizard.slice(at + button.length), /^\s*\$\{buildError && !busy && html`<\$\{BuildError\} text=\$\{buildError\} \/>`\}/);
+  }
+  // both builds (host / solo wizard, joining) put a failure there – and nothing else: no result, so the wizard with its
+  // settings stays (another preset, or the randomizer off, and build again)
+  const fails = [...wizard.matchAll(/\} catch \(e\) \{\n\s+setBuildError\(e\.message \|\| String\(e\)\);\n\s+\}\n\s+setProgressId\(null\);\n\s+setBusy\(false\);/g)];
+  assert.equal(fails.length, 2);
+  assert.equal([...wizard.matchAll(/setBuildError\(null\)/g)].length, 3, 'cleared when a build starts and when the game changes');
+});

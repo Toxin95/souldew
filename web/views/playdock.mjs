@@ -1,19 +1,15 @@
-// The dock of the big play view (views/play.mjs): everything about the game next to it, in one place – right of a tall
-// picture, under a wide one (lib/playlayout.mjs decides). On the right its sections sit on top of each other (title and
-// place, battle helper, team / linked groups, the partners' games); at the bottom side by side. Nothing of it ever
-// covers the game and nothing hides by itself: the player folds it to a slim strip (button, ⌘I / Ctrl+I – remembered
-// on this computer), the strip still shows what matters (a battle, the level cap, who is online) and brings it back.
-// Also here: the "something happened" card over the top of the game (useAttention) and the compact notice that this
-// computer can't keep full speed (SlowChip), and the one that the 3DS resolution holds back fast-forward (FfScaleChip).
+// The parts of the big play view (views/play.mjs) that its cards share – the zones around the game themselves are
+// views/playzones.mjs: whether the cards are folded to their strip (⌘I / Ctrl+I – remembered on this computer), a
+// measured box, "Show" lighting a card up, who is playing (LiveStatus), the "something happened" card over the top of the
+// game (useAttention), the compact notice that this computer can't keep full speed (SlowChip), and the one that the 3DS
+// resolution holds back fast-forward (FfScaleChip).
 import { html, useState, useEffect, useRef, useCallback } from '/vendor/htm-preact.mjs';
 import { useApp, Led } from '../lib/ui.mjs';
 import { Icon } from '../lib/icons.mjs';
 import { t, ago } from '../lib/i18n.mjs';
-import { shortcut } from '../lib/platform.mjs';
 import { live } from '../lib/run.mjs';
 import { GPU_LABELS } from './settings/about.mjs';
 import { settingsLink } from '../lib/settingsindex.mjs';
-import { initials } from '../lib/playlayout.mjs';
 
 const FOLD_KEY = 'sl-dock-folded';
 
@@ -75,70 +71,21 @@ export function revealIn(root, id, area = null) {
 }
 
 /**
- * The dock.
- *   side     – 'right' | 'bottom'
- *   folded   – only the strip; onFold(bool) folds / unfolds
- *   head     – title row (name, save age, Board, Close)
- *   sections – [{ id, label, icon, node, dot }] in order; dot: '' | 'live' | 'warn' | 'bad' – also shown on the strip
- *   who      – [{ slot, name, on }] the partners, as initials on the strip
- *   dockRef  – the element, for revealIn
- *   wide     – the right dock has room for a second column (the partners)
- */
-export function Dock({ side, folded, onFold, head, sections, who = [], dockRef, wide = false }) {
-  const foldLabel = t('dock.fold', 'Fold the panel');
-  const openLabel = t('dock.unfold', 'Show the panel');
-  const key = shortcut('Mod+I');
-  const shown = sections.filter((s) => s && s.node);
-  if (folded) {
-    const open = (id) => {
-      onFold(false);
-      requestAnimationFrame(() => requestAnimationFrame(() => revealIn(dockRef.current, id)));
-    };
-    const marks = initials(who.map((p) => p.name || p.slot));
-    return html`<nav class=${`dock folded ${side}`} ref=${dockRef} aria-label=${t('dock.title', 'Game panel')}>
-      <button class="dock-btn dock-unfold" title=${`${openLabel} (${key})`} aria-label=${openLabel} aria-expanded="false" onClick=${() => onFold(false)}>
-        <${Icon} name=${side === 'bottom' ? 'chevUp' : 'panelRight'} size=${18} /></button>
-      <span class="dock-sep" aria-hidden="true"></span>
-      ${shown.map((s) => html`<button class=${`dock-btn ${s.dot ? `dot-${s.dot}` : ''}`} key=${s.id} title=${s.label} aria-label=${s.label} onClick=${() => open(s.id)}>
-        <${Icon} name=${s.icon} size=${18} /></button>`)}
-      ${who.length > 0 && html`<span class="dock-sep" aria-hidden="true"></span>`}
-      ${who.map((p, i) => html`<button class=${`dock-who who-${p.slot} ${p.on ? 'on' : ''}`} key=${p.slot} title=${p.name} aria-label=${p.name} onClick=${() => open('partners')}>
-        ${marks[i]}</button>`)}
-    </nav>`;
-  }
-  const headEl = html`<div class="dock-head">${head}
-    <button class="btn icon ghost dock-fold" title=${`${foldLabel} (${key})`} aria-label=${foldLabel} aria-expanded="true" onClick=${() => onFold(true)}>
-      <${Icon} name=${side === 'bottom' ? 'chevDown' : 'panelRight'} size=${16} /></button></div>`;
-  const sec = (s, i) => html`<section class=${`dock-sec ${s.id}`} key=${s.id} data-dock=${s.id} aria-label=${s.label}>
-      ${side === 'bottom' && i === 0 && headEl}
-      ${s.node}
-    </section>`;
-  // wide (spare room next to a tall picture): the partners' games get a column of their own
-  if (wide && side === 'right') {
-    return html`<aside class="dock right wide" ref=${dockRef} aria-label=${t('dock.title', 'Game panel')}>
-      <div class="dock-col">${headEl}${shown.filter((s) => s.id !== 'partners').map(sec)}</div>
-      <div class="dock-col side">${shown.filter((s) => s.id === 'partners').map(sec)}</div>
-    </aside>`;
-  }
-  return html`<aside class=${`dock ${side}`} ref=${dockRef} aria-label=${t('dock.title', 'Game panel')}>
-    ${side === 'right' && headEl}
-    ${shown.map(sec)}
-  </aside>`;
-}
-
-/**
  * Who is playing and whether live tracking found the team: your line first, the partners as chips under it (they wrap,
  * so four names never squeeze the status to one word per line); `extra` at its end (the Shared World switch). A link
  * session's bar has a dock section of its own (views/linkplay.mjs LinkBar inline).
  */
-export function LiveStatus({ status, phase, names, me, others, extra = null }) {
+export function LiveStatus({ status, phase, names, me, others, extra = null, onResync = null }) {
   const { onlineSlots, doc } = useApp();
   const text = status === 'live' ? (names ? t('play.liveOn', 'Live tracking') : t('board.liveNow', 'live'))
     : status === 'unsupported' ? t('play.liveUnsupported', 'No live data for this game')
-      : status === 'hack' ? t('play.liveHack', 'Not supported for this hack yet') : t('play.liveSearching', 'Looking for your team …');
+      : status === 'hack' ? t('play.liveHack', 'Not supported for this hack yet')
+        : status === 'romdata' ? t('play.liveRomDataShort', 'Still reading the game file …') : t('play.liveSearching', 'Looking for your team …');
   return html`<div class="live-status" data-hook="link-status">
     <div class="live-me"><${Led} on=${status === 'live'} color="green" blink=${status === 'searching' && phase === 'running'} />
-      <b class="px">${names ? names[me]?.name : t('play.liveOn', 'Live tracking')}</b><span class="tiny faint grow">${text}</span></div>
+      <b class="px">${names ? names[me]?.name : t('play.liveOn', 'Live tracking')}</b><span class="tiny faint grow">${text}</span>
+      ${onResync && html`<button class="btn icon ghost live-resync" title=${t('play.resyncHint', 'Re-sync from game – reads your team and PC again and matches them with the run, keeping what you entered by hand')}
+        aria-label=${t('play.resync', 'Re-sync from game')} onClick=${onResync}><${Icon} name="sync" size=${14} /></button>`}</div>
     ${names && others.length > 0 && html`<div class="live-others">${others.map((s) => {
       const on = !!onlineSlots?.has(s);
       const seen = doc ? live(doc, s) : null;
@@ -270,9 +217,12 @@ export function SlowChip({ slow, isDs, native, onClose }) {
       : t('play.slowExternal', 'Play with the melonDS app: it runs DS games at full speed on much weaker computers. Settings › Games installs it with one click – your run syncs on every in-game save.'),
     graphics: t('play.slowGraphics', 'Try another graphics backend in Settings › About › Troubleshooting (now: {backend}) – on some PCs the emulator only runs smoothly with one of them.', { backend }),
     power: t('play.slowPower', 'On a laptop: plug it in and choose the best-performance power mode. Close other programs that keep the computer busy.'),
+    azahar: t('play.slowAzahar', 'Play 3DS games with the Azahar app (Settings › Games): it plays the same games with live tracking. If Vulkan doesn’t work there either, choose OpenGL in Azahar’s graphics settings.'),
   };
   // "Open Settings" opens the setting of the first tip that has one
-  const place = { native: 'native', external: melon?.installed ? 'emulator-for' : 'install', graphics: 'gpu' }[slow.tips.find((k) => ['native', 'external', 'graphics'].includes(k))];
+  const place = { native: 'native', external: melon?.installed ? 'emulator-for' : 'install', graphics: 'gpu', azahar: 'emulator-for' }[slow.tips.find((k) => ['native', 'external', 'graphics', 'azahar'].includes(k))];
+  // a 3DS game on the Software renderer: Vulkan didn't work with this graphics card – that is why, not the computer
+  const soft = slow.renderer === 'software';
   const pct = Math.round((slow.reached || 0) * 100);
   return html`<div class="slow-chip-wrap" ref=${wrap}>
     <div class="slow-chip" role="status">
@@ -283,7 +233,7 @@ export function SlowChip({ slow, isDs, native, onClose }) {
     </div>
     ${open && html`<div class="note slow-note slow-pop" role="dialog" aria-label=${t('play.slowTitle', 'This computer runs the game at only about {pct} % of its speed', { pct })}>
       <b>${t('play.slowTitle', 'This computer runs the game at only about {pct} % of its speed', { pct })}</b>
-      <span class="small">${native ? t('play.slowWhyNative', 'That’s why it stutters and the sound crackles. The game already runs in the fast player – here your computer is the limit, not a setting.') : isDs ? t('play.slowWhyDs', 'That’s why it stutters and the sound crackles. The built-in emulator runs the whole DS on one processor core and can’t go faster here – your computer is the limit, not a setting.')
+      <span class="small">${soft ? t('play.slowWhySoftware', 'Vulkan doesn’t work with this graphics card or its driver, so souldew’s 3DS player draws the game without it, on the processor alone – that is too slow on most computers.') : native ? t('play.slowWhyNative', 'That’s why it stutters and the sound crackles. The game already runs in the fast player – here your computer is the limit, not a setting.') : isDs ? t('play.slowWhyDs', 'That’s why it stutters and the sound crackles. The built-in emulator runs the whole DS on one processor core and can’t go faster here – your computer is the limit, not a setting.')
         : t('play.slowWhy', 'That’s why it stutters and the sound crackles. The built-in emulator runs the console on one processor core and can’t go faster here.')}</span>
       <ul class="small slow-tips">${slow.tips.map((k) => html`<li key=${k}>${tip[k]}</li>`)}</ul>
       <div class="row">${place && html`<button class="btn small" onClick=${() => navigate('settings', settingsLink(place))}><${Icon} name="gear" size=${14} />${t('play.slowSettings', 'Open Settings')}</button>`}

@@ -8,7 +8,9 @@ import { useApp, copy, Led, openExternal } from '../lib/ui.mjs';
 import { Icon } from '../lib/icons.mjs';
 import { t, currentLang } from '../lib/i18n.mjs';
 import { api } from '../lib/api.mjs';
-import { players as getPlayers, slotsOf, runMode } from '../lib/run.mjs';
+import { players as getPlayers, slotsOf, runMode, modeStateOf } from '../lib/run.mjs';
+import { activeModes } from '/shared/modes.mjs';
+import { ModeIcon } from './modes.mjs';
 import { overlayUrl, overlaySize } from '/shared/overlay.mjs';
 import { useStreamer, setStreamer } from '../lib/streamer.mjs';
 import { LINKS } from '../lib/links.mjs';
@@ -33,7 +35,7 @@ const ls = {
 
 // Every overlay holds one open connection, and a browser (OBS's too, shared by all its sources) keeps at most six
 // per server address – so half of the widgets use 127.0.0.1 instead of localhost (the same app, twice the room).
-const ALT_HOST = ['card', 'where', 'stats'];
+const ALT_HOST = ['card', 'where', 'stats', 'roulette', 'boss', 'blame'];
 const obsOrigin = (id) => (ALT_HOST.includes(id) && location.hostname === 'localhost' ? `${location.protocol}//127.0.0.1:${location.port}` : location.origin);
 
 const widgets = () => [
@@ -43,6 +45,19 @@ const widgets = () => [
   { id: 'where', icon: 'map', title: t('stream.wWhere', 'You are here'), text: t('stream.wWhereText', 'The route or town each player is in right now, and the battle they are fighting.'), layout: true, players: 'many' },
   { id: 'alerts', icon: 'bell', title: t('stream.wAlerts', 'Alerts'), text: t('stream.wAlertsText', 'Deaths, catches, badges, evolutions and every 10th level pop up for a few seconds – with sound if you like.'), alerts: true },
   { id: 'stats', icon: 'clock', title: t('stream.wStats', 'Stats bar'), text: t('stream.wStatsText', 'Run name, play time, badges and the counts in one slim line – for the bottom of the screen.'), layout: true, players: 'many' },
+];
+
+/**
+ * The challenge modes' widgets (web/overlay-modes.mjs) – listed only while the run uses the mode: `mode` is the mode a
+ * widget needs ('any': any mode, 'blame': a SoulLink of several players).
+ */
+const modeWidgets = () => [
+  { id: 'modes', modeIcon: 'roulette', mode: 'any', title: t('stream.wModes', 'Challenge modes'), text: t('stream.wModesText', 'Every mode that is on and what it is doing right now – the roulette’s pick, the bomb’s carrier, the drawn type, the lives left.'), layout: true, players: 'many' },
+  { id: 'roulette', modeIcon: 'roulette', mode: 'roulette', title: t('stream.wRoulette', 'Roulette wheel'), text: t('stream.wRouletteText', 'Spins live the moment the roulette draws – in step with the app – then shows the Pokémon whose fall ends the run.'), players: 'many' },
+  { id: 'bomb', modeIcon: 'bomb', mode: 'bomb', title: t('stream.wBomb', 'Bomb'), text: t('stream.wBombText', 'Who carries the bomb: it hops over after every battle and goes off with a bang when its carrier falls.'), layout: true },
+  { id: 'lottery', modeIcon: 'typeLottery', mode: 'typeLottery', title: t('stream.wLottery', 'Type wheel'), text: t('stream.wLotteryText', 'Spins when the type lottery draws and shows the type the team has to keep to.'), players: 'many' },
+  { id: 'boss', modeIcon: 'bossDeath', mode: 'bossDeath', title: t('stream.wBoss', 'Boss on the line'), text: t('stream.wBossText', 'Appears only while a boss battle is on the line – one faint and the run is over. Invisible the rest of the time.'), layout: true, players: 'many' },
+  { id: 'blame', modeIcon: 'blame', mode: 'blame', title: t('stream.wBlame', 'Blame account'), text: t('stream.wBlameText', 'Whose Pokémon caused how many deaths – and when the run ends, who is to blame.'), layout: true, players: 'many' },
 ];
 
 /** The stream settings the server keeps (GET/POST /api/stream): API address and token, and which run is current –
@@ -87,7 +102,7 @@ function Seg({ value, options, onChange, label }) {
  * How tall each widget's preview stage is – fixed per widget, whatever its layout, players or data: the card
  * never jumps when an option changes, and the overlay is scaled to fit inside it (both ways), centred.
  */
-const STAGE = { team: 300, card: 240, counters: 170, where: 170, alerts: 240, stats: 170 };
+const STAGE = { team: 300, card: 240, counters: 170, where: 170, alerts: 240, stats: 170, modes: 150, roulette: 300, lottery: 300, bomb: 200, boss: 170, blame: 220 };
 
 /** The overlay itself in a scaled-down frame – the same page OBS shows, live. */
 function Preview({ src, size, bg, frameRef, stage }) {
@@ -146,7 +161,7 @@ function WidgetCard({ w, run, follow, slots, names, global, live, onTest }) {
   };
   return html`<section class="panel ov-card">
     <div class="ov-head">
-      <span class="ov-ic"><${Icon} name=${w.icon} size=${18} /></span>
+      <span class="ov-ic">${w.modeIcon ? html`<${ModeIcon} id=${w.modeIcon} size=${18} />` : html`<${Icon} name=${w.icon} size=${18} />`}</span>
       <div class="stack-s" style="gap:2px;min-width:0"><h3>${w.title}</h3><p class="small muted">${w.text}</p></div>
       ${live > 0 && html`<span class="chip ok ov-live" title=${t('stream.inObsHint', 'An overlay with this widget is open outside the app – in OBS or a browser.')}><${Led} on color="green" />${t('stream.inObs', 'live in OBS')}${live > 1 ? ` ×${live}` : ''}</span>`}
     </div>
@@ -364,6 +379,9 @@ export function StreamView() {
   const slots = slotsOf(run);
   const names = manifest?.id === run.id && doc ? getPlayers(doc, manifest) : run.players || {};
   const shown = widgets().filter((w) => !(runMode(run) === 'nuzlocke' && w.id === 'card'));
+  // the challenge modes' widgets, for the modes this run uses (known for the run open in the app)
+  const on = manifest?.id === run.id && doc ? activeModes(modeStateOf(doc, manifest).rules, runMode(manifest)) : [];
+  const modeShown = modeWidgets().filter((w) => (w.mode === 'any' ? on.length > 0 : w.mode === 'blame' ? on.length > 0 && runMode(run) === 'soullink' && slots.length > 1 : on.includes(w.mode)));
   const anyLive = Object.values(live).reduce((a, b) => a + b, 0);
   return html`<div class="stack-l stream-page">
     <div class="topbar"><h1>${t('nav.stream', 'Stream')}</h1>
@@ -402,6 +420,12 @@ export function StreamView() {
     <div class="ov-grid">
       ${shown.map((w) => html`<${WidgetCard} key=${follow ? w.id : `${run.id}-${w.id}`} w=${w} run=${run} follow=${follow} slots=${slots} names=${names} global=${global} live=${live[w.id] || 0} onTest=${onTest} />`)}
     </div>
+    ${modeShown.length > 0 && html`<section class="stack ov-modes">
+      <div class="stack-s" style="gap:4px"><h2>${t('stream.modesTitle', 'Challenge mode widgets')}</h2>
+        <p class="small muted">${t('stream.modesText', 'For the challenge modes this run uses – the spins, the bomb and the boss battles show live, as everyone in the run sees them.')}</p></div>
+      <div class="ov-grid">
+        ${modeShown.map((w) => html`<${WidgetCard} key=${follow ? w.id : `${run.id}-${w.id}`} w=${w} run=${run} follow=${follow} slots=${slots} names=${names} global=${global} live=${live[w.id] || 0} onTest=${onTest} />`)}
+      </div></section>`}
     <${PokelinkCard} run=${run} follow=${follow} slots=${slots} names=${names} />
     <${ApiCard} run=${run} stream=${stream} saveStream=${saveStream} />
   </div>`;

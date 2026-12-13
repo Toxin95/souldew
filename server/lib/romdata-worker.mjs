@@ -2,10 +2,12 @@
 // species, types, level caps …). A big ROM takes seconds, and the server shares its thread with the app (Electron's
 // main process): here that time doesn't hold up any other request. One job at a time, from romloc.mjs runJob.
 // Message in: { id, sharedDir, file } (a file), { id, sharedDir, lib: { id, config } } (a library entry, maybe inside a
-// .zip), { id, sharedDir, patched: { romId, patchId, config } } or { id, sharedDir, bytes } (an ArrayBuffer). Message out: { id, result } or { id, error }.
+// .zip), { id, sharedDir, patched: { romId, patchId, config } } or { id, sharedDir, bytes } (an ArrayBuffer). Messages
+// out: { id, light } (romLight: header and checksum, first), { id, step: true } (a part of the scan done), then
+// { id, result } or { id, error }.
 import { parentPort } from 'node:worker_threads';
 import { readFileSync } from 'node:fs';
-import { romData, ctrData, isCtrFile } from './romloc.mjs';
+import { romData, romLight, ctrData, isCtrFile } from './romloc.mjs';
 import { loadFile } from './library.mjs';
 import { preparePatchedRom } from './roms.mjs';
 
@@ -24,7 +26,17 @@ parentPort.on('message', ({ id, sharedDir, file, lib, patched, bytes }) => {
       return;
     }
     const rom = bytes ? new Uint8Array(bytes) : lib ? u8(loadFile(lib.id, lib.config)) : u8(readFileSync(path));
-    parentPort.postMessage({ id, result: romData(rom, sharedDir) });
+    // what the ROM is first (kept should the scan fail), then the scan – each finished part tells the server it goes on
+    // (romloc.mjs runJob: only a scan that stops making progress is given up)
+    const light = romLight(rom, sharedDir);
+    parentPort.postMessage({ id, light });
+    // (node --test only: each part of the scan takes a while – a slow PC)
+    const stepDelay = (process.env.NODE_TEST_CONTEXT && Number(process.env.SLS_ROMDATA_TEST_STEP_DELAY_MS)) || 0;
+    const step = () => {
+      if (stepDelay > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, stepDelay);
+      parentPort.postMessage({ id, step: true });
+    };
+    parentPort.postMessage({ id, result: romData(rom, sharedDir, { step, light }) });
   } catch (e) {
     parentPort.postMessage({ id, error: String(e?.message || e) });
   }

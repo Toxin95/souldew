@@ -18,6 +18,8 @@
 // Garbage in RAM (a hack with another layout) gives null, never throws.
 
 import { shiftEntry } from './romwram.mjs';
+import { noteCheck } from './selfcheck.mjs';
+import { baseCodeOf } from '../hackprofiles.mjs';
 
 const hex = (v) => (typeof v === 'string' ? parseInt(v, 16) : Number(v));
 const u16le = (b, o) => b[o] | (b[o + 1] << 8);
@@ -28,8 +30,10 @@ const ok = (b, n) => !!b && typeof b.length === 'number' && b.length >= n;
 export function mapEntryFor(maps, entry) {
   const id = typeof entry === 'string' ? entry : entry?.id;
   if (!id || !maps?.games) return null;
-  // ids like "heartgold_us~IPKD" are another language found by scanning: its addresses are unknown
-  const m = maps.games[id] || null;
+  // ids like "heartgold_us~IPKD" are another language found by scanning: its addresses are unknown. A Game Boy cart of
+  // another language ("gold_us~de" – parse.mjs findGbEntry) has the English game's maps; its addresses are the ones its
+  // code confirmed (romwram.mjs gbLiveEntry: entry.wram), and the copy of the map header is checked against the ROM's
+  const m = maps.games[id] || (entry?.gen <= 2 && entry?.lang ? maps.games[id.replace(/~.*$/, '')] : null) || null;
   // a Game Boy hack whose variables moved (shared/live/romwram.mjs: the entry carries the shift)
   return m && entry?.wram ? shiftEntry(m, entry.wram) : m;
 }
@@ -152,10 +156,15 @@ function gbHeaderCopy(read, idx, fixed, st) {
   for (let o = pre; o + idx.span <= GB_WRAM_LEN; o++) {
     const maps = gbHeaderMaps(idx, ram, o);
     if (!maps) continue;
-    if (hit) return null; // two copies: neither is trusted
+    if (hit) {
+      noteCheck(st, 'location', false, 'mapHeader'); // two copies: neither is trusted
+      return null;
+    }
     hit = { at: GB_WRAM + o, maps, cur: pre ? ram[o - pre] : null };
   }
   if (hit) st.gbHeaderAt = hit.at;
+  // (the whole WRAM searched: no copy of one of the ROM's map headers – the self-check's place check, selfcheck.mjs)
+  else noteCheck(st, 'location', false, 'mapHeader');
   return hit;
 }
 
@@ -170,6 +179,7 @@ function readGen1(m, read, maps, entry, ctx = {}) {
   const idx = ctx.gbMaps?.gen === 1 ? gbIndex(ctx.gbMaps) : null;
   if (idx) {
     const c = gbHeaderCopy(read, idx, m.headerAddr ? hex(m.headerAddr) : hex(m.curMapAddr) + GEN1_CUR_MAP, ctx.state || null);
+    if (c) noteCheck(ctx.state, 'location', true);
     const room = c && linkMapOf(c, GEN1_LINK);
     if (room != null) return linkRoom(GEN1_LINK[room], room);
     return c ? gbPlace(1, c.maps, table, c.cur) : null;
@@ -187,6 +197,7 @@ function readGen2(m, read, maps, entry, ctx = {}) {
   const idx = ctx.gbMaps?.gen === 2 ? gbIndex(ctx.gbMaps) : null;
   if (idx && m.headerAddr) {
     const c = gbHeaderCopy(read, idx, hex(m.headerAddr), ctx.state || null);
+    if (c) noteCheck(ctx.state, 'location', true);
     const room = c && linkMapOf(c, GEN2_LINK);
     if (room != null) return linkRoom(GEN2_LINK[room], room);
     return c ? gbPlace(2, c.maps, table, null) : null;
@@ -237,7 +248,11 @@ function readGen3(m, read, maps, entry, ctx = {}) {
   // gMapHeader is a copy of the current map's header in the ROM (romloc.mjs gen3MapHeaders): with the ROM's headers
   // at hand, a copy whose events and section aren't one of its maps' – another language's RAM, a hack's – is no place
   const idx = ctx.rom?.gen === 3 ? gen3Index(ctx.rom) : null;
-  if (idx && idx.get(events) !== sec) return null;
+  if (idx && idx.get(events) !== sec) {
+    noteCheck(ctx.state, 'location', false, 'mapHeader');
+    return null;
+  }
+  if (idx) noteCheck(ctx.state, 'location', true);
   // 0xD5+ = MAPSEC_NONE / dynamic (Emerald), 0xC5+ in FireRed/LeafGreen are special sections
   return sec < 0xd5 ? { id: sec, map: sec } : null;
 }
@@ -304,6 +319,20 @@ function gen4SaveBase(m, entry, read, ctx, fam) {
   return 0;
 }
 
+/**
+ * The current map and tile as the save data in RAM keeps them (LocalFieldData's Location: map id, warp, x, z – the
+ * same words the ROM matrix's plans walk by): { map, x, z } or null. Shared World's DS self-check compares the field's
+ * own Location and the player's MapObject with it (shared/worldcheck.mjs dsCheck).
+ */
+export function gen4SaveLocation(entry, read, ctx = {}) {
+  const fam = gen4Family(entry, ctx.rom);
+  if (!fam) return null;
+  const save = gen4SaveBase({ saveDataPtrAddr: entry?.saveDataPtrAddr }, entry, read, ctx, fam);
+  if (!save) return null;
+  const b = read(save + GEN4_ENGINE[fam].mapIdOffset, 16);
+  return ok(b, 16) ? { map: u32le(b, 0), x: u32le(b, 8), z: u32le(b, 12) } : null;
+}
+
 function readGen4(m, read, maps, entry, ctx = {}) {
   const fam = gen4Family(entry, ctx.rom);
   if (!fam) return null;
@@ -365,7 +394,7 @@ const BW_READ = 0x32; // the header and the zone id after it
 
 /** 'bw' | 'b2w2' when the ROM's data lets the place be read (Black/White: with its zone headers), else null. */
 const gen5Family = (rom) => {
-  const c = String(rom?.code || '').slice(0, 3).toUpperCase();
+  const c = baseCodeOf(rom?.code).slice(0, 3);
   const fam = rom?.family || (c === 'IRB' || c === 'IRA' ? 'bw' : c === 'IRE' || c === 'IRD' ? 'b2w2' : null);
   return (fam === 'bw' && rom.zoneHeaders) || fam === 'b2w2' ? fam : null;
 };
@@ -675,6 +704,20 @@ function readCtr(_m, read, _maps, entry, ctx) {
   const b = read(hex(entry.zoneAddr), 2);
   if (!ok(b, 2)) return null;
   const zone = u16le(b, 0);
+  // 0 there: the game hasn't set it (seen in Omega Ruby 1.0 continued from a save edited into another zone, whose map
+  // never finished loading: the word before it, a pointer, 0 as well – the save data's zone set), not a place: zone 0 is one of the table's placeholders that all name Littleroot Town (the town
+  // itself is zone 6), which the sign showed in Seafloor Cavern and the Cave of Origin. Where the save data's own zone
+  // is known (`zoneSave`, Omega Ruby/Alpha Sapphire 1.0: the Situation block – checked live to follow every map change
+  // the zone above follows, and what the Continue screen names), that one; else no place rather than a wrong one (other
+  // games: as before – their zone 0 isn't known to be a placeholder).
+  // (the update the team was found at says which save address; another update's – ORAS 1.4, not checked – has none)
+  if (zone === 0 && entry.partyAddrs?.some((a) => a.zoneSave)) {
+    const at = entry.partyAddrs[ctx.state?.g67]?.zoneSave;
+    const s = at ? read(hex(at), 2) : null;
+    const z = ok(s, 2) ? u16le(s, 0) : 0;
+    const sid = z ? places[z] : null;
+    return Number.isInteger(sid) && sid > 0 ? { id: sid, map: z, saved: true } : null;
+  }
   const id = places[zone];
   return Number.isInteger(id) && id > 0 ? { id, map: zone } : null;
 }
@@ -723,11 +766,30 @@ export function readLocation(maps, entry, read, ctx = {}) {
   }
 }
 
+/**
+ * Where the song number is: `musicAddr`, or at the end of a pointer chain `musicPtr` ([static pointer, offset …, offset
+ * of the number] – Black/White, Black 2/White 2 keep their sound data in the heap, a static pointer leads there), or null.
+ */
+function songAddr(m, read) {
+  if (m.musicAddr) return hex(m.musicAddr);
+  if (!Array.isArray(m.musicPtr) || m.musicPtr.length < 2) return null;
+  let a = hex(m.musicPtr[0]);
+  for (let i = 1; i < m.musicPtr.length; i++) {
+    const b = read(a, 4);
+    if (!ok(b, 4)) return null;
+    const p = u32le(b, 0);
+    if (p < 0x02000000 || p >= 0x02400000) return null; // (not set up yet: the title screen, a game still booting)
+    a = p + hex(m.musicPtr[i]);
+  }
+  return a;
+}
+
 /** The song number the game keeps in RAM ('m<id>'), or null: no address, nothing reads, no music, out of range. */
 function readSong(m, read) {
-  if (!m.musicAddr) return null;
+  const at = songAddr(m, read);
+  if (at === null) return null;
   const n = m.musicSize === 2 ? 2 : 1;
-  const b = read(hex(m.musicAddr), n);
+  const b = read(at, n);
   if (!ok(b, n)) return null;
   const v = n === 2 ? u16le(b, 0) : b[0];
   if (!v || v === (n === 2 ? 0xffff : 0xff)) return null;

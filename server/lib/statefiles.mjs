@@ -1,6 +1,6 @@
 // Save states of the built-in players on disk: <dir>/<key>-<slot>.state, plus a small JPEG (.jpg) and an info file
 // (.json: party, core …) per state. Slots 1–8 are the player's, 99 is "where you left off", 96–98 keep older copies of 99.
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const AUTO_SLOT = 99;
@@ -10,8 +10,21 @@ export const STATE_EXT = ['state', 'jpg', 'json'];
 /**
  * Cores whose states no player of this version loads any more – the fast player's Game Boy core before 3.0 (Gambatte;
  * since then SameBoy, docs/MULTIPLAYER.md › "Seamless"). Their states stay: a player who goes back to 2.x still has them.
+ * The browser emulator's Game Boy core until 3.0.1 was Gambatte too (mGBA since 3.0.2); its states carry no core id, so
+ * they are told by their bytes (gambatteState).
  */
 export const RETIRED_CORES = new Set(['gambatte-native']);
+
+const RASTATE = Buffer.from('RASTATE');
+const WRAM_LABEL = Buffer.from('wram\0');
+/**
+ * Is this a state of the browser emulator's Gambatte? RetroArch's container ("RASTATE", a "MEM " chunk: 16 bytes), then
+ * Gambatte's own format: version 0, 1 and its tagged sections – the work RAM's among them.
+ */
+export function gambatteState(bytes) {
+  if (!bytes || bytes.length < 64 || !bytes.subarray(0, 7).equals(RASTATE)) return false;
+  return bytes[16] === 0 && bytes[17] === 1 && bytes.indexOf(WRAM_LABEL, 18) > 0;
+}
 /** Where states of a retired core go when the automatic slots would replace them – kept, not listed. */
 export const KEPT_DIR = 'previous-emulator';
 
@@ -33,7 +46,24 @@ export function coreOf(dir, key, slot) {
     return null;
   }
 }
-const retired = (dir, key, slot) => existsSync(statePath(dir, key, slot, 'state')) && RETIRED_CORES.has(coreOf(dir, key, slot));
+function retired(dir, key, slot) {
+  const p = statePath(dir, key, slot, 'state');
+  if (!existsSync(p)) return false;
+  const core = coreOf(dir, key, slot);
+  if (RETIRED_CORES.has(core)) return true;
+  if (core) return false;
+  // (the start is enough: Gambatte's work RAM follows the cartridge RAM and video RAM – at ~50 KB; a DS state is MBs)
+  let fd = null;
+  try {
+    fd = openSync(p, 'r');
+    const head = Buffer.alloc(128 * 1024);
+    return gambatteState(head.subarray(0, readSync(fd, head, 0, head.length, 0)));
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) closeSync(fd);
+  }
+}
 
 /** A retired core's state out of the automatic slots into KEPT_DIR (name: key, slot and its time – nothing is replaced). */
 function keep(dir, key, slot) {

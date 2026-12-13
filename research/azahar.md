@@ -64,6 +64,16 @@ Checked 2026-11-11 with the real US images of Omega Ruby, Y, Sun and Ultra Sun (
   (block 12+, slot ≥ 12). In-battle flag USUM 0x33FC1F65 (Stream Tool) – right; its trainer byte 0x340178B9 reads 1 in
   wild battles too on 1.0. The battle type sits 0x21 before the in-battle flag (USUM 0x33FC1F44): 1 from a trainer's
   cutscene on, 0 for a wild battle. The battle memory is cleared when a battle ends.
+- **Gen 6 battles – who is out** (souldew, ticket #90; Pokémon Y 1.0 with a trainer battle and Omega Ruby with a
+  wild battle, party Pokémon added through the host's WRITE, switches by scripted taps): the battlers are the player's
+  team in a fixed order (the slot byte +0x11 never changes in a battle, the party screen's order does) and the
+  opponents', then the same again – the battle's own copy, which changes ~4 s (≈260 frames) before the first one.
+  u16 +0x152 is the turn a battler was last sent out on (0 the lead, 10000 not yet; sending it back in sets it anew,
+  the one sent after a knockout gets the next turn), so the newest is the one out. One sent in on the very first turn
+  shares the lead's 0 – the lead's block doesn't change at all then; only seeing the change tells them apart. Moves
+  from +0x10E, 14 bytes each ({ u16 move, u8 PP, u8 max PP, … } twice): only the one out uses PP. +0x13 bit 7 is set
+  once a battler has been out (stays after it leaves). After a battle Omega Ruby's wild base can hold other data, not
+  zeros. Gen 7 keeps its turn elsewhere – not found yet.
 - **Azahar 2127.0-rc2** for macOS doesn't start (libavdevice missing from the bundle) – 2126.2 is the tag to build.
 
 ## Audit 2026-11-14 (Windows install, AMD crash, layouts)

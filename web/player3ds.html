@@ -9,7 +9,7 @@
   body { display: grid; place-items: center; }
   /* the 3DS picture: top screen above the bottom (touch) screen, sharp pixels, scaled to the frame by lib/ctrplayer.mjs */
   #screen { display: block; image-rendering: pixelated; touch-action: none; cursor: default; }
-  #wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; font: 600 14px/1.4 system-ui, sans-serif; color: #ebe6da; background: #000; }
+  #wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px max(24px, calc((100% - 34em) / 2)); text-align: center; text-wrap: balance; font: 600 14px/1.4 system-ui, sans-serif; color: #ebe6da; background: #000; }
 </style>
 </head>
 <body>

@@ -28,6 +28,7 @@ function memory() {
     },
   };
 }
+const hexOf = (v) => parseInt(v, 16);
 const inv = (charset) => Object.fromEntries(Object.entries(charset.table).map(([k, v]) => [v, parseInt(k, 16)]));
 
 test('entry lookup by game code / header title', () => {
@@ -101,8 +102,88 @@ test('Gen 1 (#83): the box chosen in the PC is read too – where a catch goes w
   assert.equal(readLiveParty(e, m.read, T, {}).box, undefined);
   m.write(0xda80, [21]);
   assert.equal(readLiveParty(e, m.read, T, {}).box, undefined);
-  // Yellow and Gen 2 keep no such box (unchecked / in the cartridge's RAM)
-  assert.equal(findEntry(TABLE, { platform: 'gb', title: 'POKEMON YELLOW' }).box, undefined);
+});
+
+test('Yellow: the box chosen in the PC one byte below Red/Blue\'s (pokeyellow wNumInBox 0xDA7F)', () => {
+  const e = findEntry(TABLE, { platform: 'gb', title: 'POKEMON YELLOW' });
+  const m = memory();
+  const cs = inv(L('charset_gen1.json'));
+  m.write(0xd162, [1, 0x54, 0xff]); // Pikachu
+  const mon = new Uint8Array(44);
+  mon[0] = 0x54;
+  mon[2] = 20;
+  mon[0x21] = 6;
+  mon[0x23] = 22;
+  m.write(0xd16a, mon);
+  m.write(0xd2b4, [...'PIKACHU'].map((c) => cs[c]).concat([0x50]));
+  const box = new Uint8Array(33);
+  box[0] = 0x24; // Pidgey
+  box[2] = 15;
+  box[3] = 4;
+  box[0x0c] = 0x12; box[0x0d] = 0x34;
+  box[0x1b] = 0xa1; box[0x1c] = 0xb2;
+  m.write(0xda7f, [1, 0x24, 0xff]);
+  m.write(0xda95, box);
+  m.write(0xde05, [...'PIDGEY'].map((c) => cs[c]).concat([0x50]));
+  const state = {};
+  let r = readLiveParty(e, m.read, T, state);
+  if (r.torn) r = readLiveParty(e, m.read, T, state);
+  assert.deepEqual(r.party.map((x) => x.species), [25]);
+  assert.deepEqual(r.box.map((x) => [x.species, x.level, x.nickname, x.key, x.inBox]), [[16, 4, 'PIDGEY', 'g1-1234-a1b2', true]]);
+  // (Red's place, one byte higher, is Yellow's species list – read there it isn't a box)
+  m.write(0xda7f, [0x24, 0x24, 0xff]);
+  assert.equal(readLiveParty(e, m.read, T, {}).box, undefined);
+});
+
+test('Gen 2 (#83): the box chosen in the PC from the cartridge RAM – Crystal with its caught data, Gold/Silver', () => {
+  const cs = inv(L('charset_gen2.json'));
+  const cases = [
+    [{ platform: 'gbc', title: 'PM_CRYSTAL', code: 'BYTE' }, 0xdcd7, 0xdcdf, 0xde41, 0x2d10],
+    [{ platform: 'gbc', title: 'POKEMON_GLD', code: 'AAUE' }, 0xda22, 0xda2a, 0xdb8c, 0x2d6c],
+    [{ platform: 'gbc', title: 'POKEMON_SLV', code: 'AAXE' }, 0xda22, 0xda2a, 0xdb8c, 0x2d6c],
+  ];
+  for (const [header, countAt, monsAt, nicksAt, boxAt] of cases) {
+    const e = findEntry(TABLE, header);
+    assert.equal(hexOf(e.partyCountAddr), countAt, e.id);
+    const m = memory();
+    m.write(countAt, [1, 155, 0xff]);
+    const mon = new Uint8Array(48);
+    mon[0] = 155;
+    mon[0x1f] = 6;
+    mon[0x23] = 20;
+    mon[0x25] = 22;
+    m.write(monsAt, mon);
+    m.write(nicksAt, [0x50]);
+    const sram = new Uint8Array(0x8000);
+    // a Sentret caught into the box: sBoxCount, sBoxSpecies, sBoxMons (32 bytes), sBoxMonNicknames
+    sram.set([1, 161, 0xff], boxAt);
+    const box = new Uint8Array(32);
+    box[0] = 161;
+    box[0x06] = 0xab; box[0x07] = 0xcd; // OT ID
+    box[0x15] = 0x5a; box[0x16] = 0xaa; // DVs
+    box[0x1d] = 3; box[0x1e] = 2; // caught at level 3 on Route 29 (Crystal)
+    box[0x1f] = 3;
+    sram.set(box, boxAt + 0x16);
+    sram.set([...'SENTRET'].map((c) => cs[c]).concat([0x50]), boxAt + 0x372);
+    // without the battery save: no box (as before)
+    assert.equal(readLiveParty(e, m.read, T, {}).box, undefined, e.id);
+    const state = { gbSram: sram };
+    let r = readLiveParty(e, m.read, T, state);
+    if (r.torn) r = readLiveParty(e, m.read, T, state);
+    const crystal = e.id === 'crystal_us';
+    assert.deepEqual(r.box.map((x) => [x.species, x.level, x.nickname, x.key, x.inBox, x.metLocation, x.metLevel]),
+      [[161, 3, 'SENTRET', 'g2-abcd-5aaa', true, crystal ? 2 : null, crystal ? 3 : null]], e.id);
+    // an empty box, and what isn't one (no terminator, a species that doesn't match the list)
+    sram.set([0, 0xff], boxAt);
+    assert.deepEqual(readLiveParty(e, m.read, T, { gbSram: sram }).box, [], e.id);
+    sram.set([1, 162, 0xff], boxAt);
+    assert.equal(readLiveParty(e, m.read, T, { gbSram: sram }).box, undefined, e.id);
+    sram.set([1, 161, 0x00], boxAt);
+    assert.equal(readLiveParty(e, m.read, T, { gbSram: sram }).box, undefined, e.id);
+    // a hack whose RAM moved: its cartridge RAM isn't known – no box
+    sram.set([1, 161, 0xff], boxAt);
+    assert.equal(readLiveParty({ ...e, wram: { delta: 11, moved: {} } }, m.read, T, { gbSram: sram }).box, undefined, e.id);
+  }
 });
 
 test('Gen 2 (Crystal): party with caught location', () => {

@@ -72,8 +72,9 @@ function guessSlot(m) {
 // digested again (2: a hack's base game's generation, evolutions once per step, the partner's deaths, bonus deaths;
 // 3: every cheat counts against Honest Work, not only Rare Candies – cheatUses;
 // 4: a run with an imported battery save – its wins, badges and levels don't count (run.json saveImports);
-// 5: the first Master Ball from the cheats – masterBallAt).
-const DIGEST_VERSION = 5;
+// 5: the first Master Ball from the cheats – masterBallAt;
+// 6: the challenge modes a run played with – rules.modes).
+const DIGEST_VERSION = 6;
 
 /** The generation of a run's game – or a hack's base game (a hack run's game id can be the hack's). */
 function genOf(m, games) {

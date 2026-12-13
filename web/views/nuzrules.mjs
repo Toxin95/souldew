@@ -9,6 +9,8 @@ import { moneyText } from '/shared/linkbattle.mjs';
 import { RULE_PRESETS, presetOf } from '../lib/run.mjs';
 import { LIVES_DEFAULT, LIVES_MIN, LIVES_MAX, clampLives } from '/shared/lives.mjs';
 import { CHEAT_GROUPS, cheatGroups, cheatSetOf } from '/shared/rules.mjs';
+import { ClockRule } from './clockmenu.mjs';
+import { modeNames } from './modes.mjs';
 
 const presets = () => [
   ['classic', t('nzr.classic', 'Classic'), t('nzr.classicText', 'The two core rules – only the first Pokémon of each area, fainted means dead – plus the dupes clause (an evolution line you already caught doesn’t count, keep looking) and the shiny clause (a shiny is a free catch). A blackout ends the run.')],
@@ -21,6 +23,10 @@ const areaOptions = () => [['area', t('nzr.optArea', 'Count as the area')], ['fr
 // the dupes clause's switch – one text for the SoulLink rules (MissedDupesRule) and the solo ones (ruleDefs)
 const missedDupesLabel = () => t('rules.missedDupes', 'Fled or knocked-out encounters count as dupes');
 const missedDupesHint = () => t('rules.missedDupesHint', 'Like a catch, once it’s known which Pokémon it was – souldew notes it when it sees the battle.');
+
+// the hard level cap (shared/rules.mjs hardCap) – one text for the SoulLink rules and the solo ones
+const hardCapLabel = () => t('rules.hardCap', 'Hard cap: no EXP at the cap');
+const hardCapHint = () => t('rules.hardCapHint', 'A Pokémon at the cap gains no EXP and Rare Candies do nothing until the next badge. Ruby, Sapphire and Emerald (English) in the fast player – randomized too, not ROM hacks.');
 
 /**
  * Every rule once: `check` = on/off, `choice` = one of `options`. `section` groups them on the board; `honour`
@@ -44,6 +50,7 @@ const ruleDefs = () => [
   { key: 'cheats', kind: 'check', section: 'clauses', label: t('nzr.cheatsAll', 'Allow cheats'), hint: t('nz.cheatsHintAll', 'From the play screen’s cheats menu: items into your bag (Rare Candies, Max Repels, Poké Balls, healing items) and money. Pick which ones below. Every use is written to the log.') },
   { key: 'levelCaps', kind: 'choice', section: 'hardcore', label: t('nzr.caps', 'Level caps'), hint: t('nz.capsHint', 'The next boss’s ace level. Strict: going over is a rule break, not a hint.'),
     options: [[false, t('rules.off', 'Off')], ['warn', t('nzr.capsWarn', 'Warn')], ['strict', t('nzr.capsStrict', 'Strict')]] },
+  { key: 'hardCap', kind: 'check', section: 'hardcore', when: (v) => !!v.levelCaps, label: hardCapLabel(), hint: hardCapHint() },
   { key: 'noBattleItems', kind: 'check', section: 'hardcore', honour: true, label: t('nzr.noItems', 'No items in battle'), hint: t('nz.noItemsHint', 'Poké Balls and held items are fine.') },
   { key: 'setMode', kind: 'check', section: 'hardcore', honour: true, label: t('nzr.setMode', '“Set” battle style'), hint: t('nz.setModeHint', 'Battle style “Set” in the game options: no free switch after a knockout.') },
 ];
@@ -73,6 +80,7 @@ export function cheatGroupLabel(g) {
     balls: t('cheat.gBalls', 'Poké Balls and Ultra Balls'),
     healing: t('cheat.gHealing', 'Full Restores and Revives'),
     money: t('cheat.gMoney', 'Money'),
+    bp: t('cheat.gBpRule', 'Battle Points (3DS)'),
   }[g] || g;
 }
 
@@ -271,10 +279,22 @@ export function LivesRule({ value, pool, players = 1, onChange, variant = 'board
   if (variant === 'wizard') {
     return html`<div class="stack-s"><b class="small">${t('lives.title', 'Lives')}</b>${control}${value > 0 && html`<span class="tiny faint">${hint}</span>`}</div>`;
   }
-  const pools = left ? Object.entries(left.pools) : [];
   return html`<div class="stack-s">
     <p class="small muted">${value > 0 ? hint : t('lives.hintOff', 'An extra rule: a number of lives for the run – every death costs one, and the run is over once they are gone.')}</p>
     ${control}
+    <${LivesLeft} left=${left} names=${names} ended=${ended} />
+  </div>`;
+}
+
+/**
+ * How many lives are left (run.mjs lives() – `left`, with the players' `names`) and, while the run has no end
+ * (`ended`), that a pool the deaths so far already use up lets the run go on until the next death – changing the rule
+ * never ends a run by itself (run.mjs settleLives). The board's Lives rule (also in its "Challenge modes").
+ */
+export function LivesLeft({ left = null, names = {}, ended = false }) {
+  const pools = left ? Object.entries(left.pools) : [];
+  if (!pools.length) return null;
+  return html`<div class="stack-s">
     ${pools.length > 0 && html`<p class="small lives-left">${pools.map(([id, p], i) => html`${i ? ' · ' : ''}<span class=${`fact ${p.low || p.out ? 'low' : ''}`}>${id === 'all'
       ? t('lives.leftOf', '{left} of {total} left', { left: p.left, total: left.total })
       : t('lives.leftOfNamed', '{name}: {left} of {total} left', { name: names[id] || id.toUpperCase(), left: p.left, total: left.total })}</span>`)}</p>`}
@@ -320,6 +340,7 @@ export function SoulLinkRules({ value: r, onChange, players: n = 2, variant = 'b
       variant === 'wizard' ? (n > 2 ? t('rules.failHintGroup', 'Fled or knocked out: the others’ Pokémon from that area may not be used either.') : t('rules.failHint', 'Fled or knocked out: your partner’s Pokémon from that area may not be used either.')) : null),
     check('shinyClause', t('rules.shiny', 'Shiny clause: shinies may always be caught and stay unlinked')),
     check('levelCaps', t('rules.caps', 'Check level caps'), variant === 'wizard' ? t('rules.capsHint', 'Warns when a Pokémon is above the next boss’s ace level.') : null),
+    r.levelCaps && html`<div class="rule-sub">${check('hardCap', hardCapLabel(), hardCapHint())}</div>`,
     html`<div class="stack-s"><${RuleCheck} checked=${r.cheats} onChange=${(v) => set(cheatsSwitch(r, v))} disabled=${disabled} label=${t('rules.cheatsAll', 'Allow cheats')} hint=${n > 2
       ? t('rules.cheatsHintGroupAll', 'From the play screen’s cheats menu: items into the bag and money – pick which ones. Every use shows up in the log for all of you.')
       : t('rules.cheatsHintAll', 'From the play screen’s cheats menu: items into the bag and money – pick which ones. Every use shows up in the log for both of you.')} />
@@ -340,6 +361,7 @@ export function SoulLinkRules({ value: r, onChange, players: n = 2, variant = 'b
         <div class="stack-s"><b class="small">${t('rules.type', 'Type rule')}</b>${typeRule}<span class="tiny faint">${t('rules.typeHint', 'Primary types may not repeat in the team.')}</span></div>
         <div class="stack-s"><b class="small">${t('rules.dupes', 'Dupes clause')}</b>${dupes}<span class="tiny faint">${dupesHint(r, n)}</span>${missed}</div>
         <div class="stack-s"><b class="small">${t('nzr.gifts', 'Gifts & eggs')}</b>${gifts}<span class="tiny faint">${giftsHint(n)}</span></div>
+        <${ClockRule} value=${r} onChange=${set} disabled=${disabled} />
       </div>
     </div>`;
   }
@@ -348,6 +370,7 @@ export function SoulLinkRules({ value: r, onChange, players: n = 2, variant = 'b
     <div class="stack-s"><h3>${t('rules.dupes', 'Dupes clause')}</h3><p class="small muted">${dupesHint(r, n)}</p>${dupes}${missed}</div>
     <div class="stack-s"><h3>${t('nzr.gifts', 'Gifts & eggs')}</h3><p class="small muted">${giftsHint(n)}</p>${gifts}</div>
     ${checks}
+    <${ClockRule} value=${r} onChange=${set} disabled=${disabled} heading=${true} />
   </div>`;
 }
 
@@ -437,11 +460,12 @@ export function RulesSummary({ rules: r, players: n = 2 }) {
     [n > 2 ? t('rules.sumFailGroup', 'Missed encounter costs the group') : t('rules.sumFail', 'Missed encounter costs the pair'), on(r.failKillsPair)],
     [t('nzr.shiny', 'Shiny clause'), on(r.shinyClause)],
     [t('nzr.gifts', 'Gifts & eggs'), pick(giftOptions(), r.gifts === 'free' ? 'free' : 'area')],
-    [t('nzr.caps', 'Level caps'), on(r.levelCaps)],
+    [t('nzr.caps', 'Level caps'), r.levelCaps && r.hardCap === true ? t('rules.sumHardCap', 'On · hard cap') : on(r.levelCaps)],
     [t('rules.sumCheatsAll', 'Cheats'), !r.cheats ? t('rules.off', 'Off') : r.cheatSet === 'all' ? t('rules.sumAllowed', 'Allowed')
       : cheatGroups(r).map(cheatGroupLabel).join(', ')],
     [t('rules.sumSaveImports', 'Importing a save file'), r.saveImports ? t('rules.sumAllowed', 'Allowed') : t('rules.off', 'Off')],
     [t('lives.title', 'Lives'), lives],
+    [t('modes.title', 'Challenge modes'), modeNames(r, 'soullink').join(', ') || t('rules.off', 'Off')],
     [t('rules.sumTypeHelp', 'Type matchup help'), on(r.typeHelp !== false)],
     [t('rules.sumBalls', 'Nothing counts before the first Poké Balls'), on(!!r.startAtBalls)],
   ];

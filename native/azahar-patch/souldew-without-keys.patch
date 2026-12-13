@@ -1,0 +1,47 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 502fafb..7aaef53 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -151,7 +151,16 @@ option(ENABLE_SSE42 "Enable SSE4.2 optimizations on x86_64" ON)
+ 
+ option(ENABLE_DEVELOPER_OPTIONS "Enable functionality targeted at emulator developers" OFF)
+ 
+-option(ENABLE_BUILTIN_KEYBLOB "Enable the inclusion of the default crypto keys blob" ON)
++# souldew: no built-in key blob and no key file - souldew plays decrypted copies of the player's own games and decrypts
++# nothing, so its core carries no keys (OFF by default here, and scripts/build-ctr.mjs passes it OFF explicitly too)
++option(ENABLE_BUILTIN_KEYBLOB "Enable the inclusion of the default crypto keys blob" OFF)
++option(SOULDEW_NO_KEYS "souldew: load no AES keys at all (no key blob, no key file) - nothing can be decrypted" ON)
++if (SOULDEW_NO_KEYS)
++    if (ENABLE_BUILTIN_KEYBLOB)
++        message(FATAL_ERROR "SOULDEW_NO_KEYS needs -DENABLE_BUILTIN_KEYBLOB=OFF")
++    endif()
++    add_compile_definitions(SOULDEW_NO_KEYS)
++endif()
+ 
+ # Compile options
+ CMAKE_DEPENDENT_OPTION(COMPILE_WITH_DWARF "Add DWARF debugging information" ${IS_DEBUG_BUILD} "MINGW" OFF)
+diff --git a/src/core/hw/aes/key.cpp b/src/core/hw/aes/key.cpp
+index b9d90eb..d9f5413 100644
+--- a/src/core/hw/aes/key.cpp
++++ b/src/core/hw/aes/key.cpp
+@@ -290,6 +290,12 @@ void LoadPresetKeys() {
+ } // namespace
+ 
+ std::istringstream GetKeysStream() {
++#ifdef SOULDEW_NO_KEYS
++    // souldew: this build holds no keys and reads none - no built-in key blob (ENABLE_BUILTIN_KEYBLOB=OFF), no
++    // aes_keys.txt from the user's folders. Every key slot stays empty, so nothing encrypted can be opened: souldew
++    // plays decrypted copies of the player's own games and decrypts nothing.
++    return std::istringstream("");
++#else
+     const std::string filepath = FileUtil::GetUserPath(FileUtil::UserPath::SysDataDir) + KEYS_FILE;
+     FileUtil::CreateFullPath(filepath); // Create path if not already created
+ 
+@@ -311,6 +317,7 @@ std::istringstream GetKeysStream() {
+         return std::istringstream("");
+ #endif // ENABLE_BUILTIN_KEYBLOB
+     }
++#endif // SOULDEW_NO_KEYS
+ }
+ 
+ void InitKeys(bool force) {

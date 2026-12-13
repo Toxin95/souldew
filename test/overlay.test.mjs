@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { request } from 'node:http';
 import { overlaySnapshot, teamOf, groupsOf, countersOf, alertsBetween, pickSlots, overlayUrl, areaLabel, statusKey, playTimeText,
-  overlayRun, currentRunId, overlaySize, overlayBox, WIDGETS } from '../shared/overlay.mjs';
+  overlayRun, currentRunId, overlaySize, overlayBox, WIDGETS, MODE_WIDGETS } from '../shared/overlay.mjs';
 
 const DATA = mkdtempSync(join(tmpdir(), 'sls-overlay-'));
 process.env.SLS_DATA_DIR = DATA;
@@ -109,6 +109,91 @@ test('alerts: nothing old on the first snapshot, then deaths with the whole grou
   assert.equal(out[2].state, 'failed');
   assert.deepEqual([out[3].slot, out[3].level], ['p1', 20]);
   assert.deepEqual(alertsBetween(S2, S2, seen, now), [], 'each alert once');
+});
+
+// ---- challenge modes ----
+const modesDoc = (now = 1_000_000) => ({
+  ...doc(),
+  rules: e({ lives: 5, roulette: true, bomb: true, bombBlast: 'lives', bombLives: 2, typeLottery: true, bossDeath: true, tightCaps: true, levelCaps: true, randomLink: true }),
+  'party:p1': e(['route-29']), 'party:p2': e(['route-29']),
+  'draw:roulette': e({ area: 'route-29', cands: ['route-29'], seed: 'SEED-ROULETTE', seq: 1, badges: 1, reason: 'full', at: now - 60000, by: 'p1', sig: 'SIG-ROULETTE' }),
+  'draw:bomb': e({ area: 'route-29', from: null, cands: ['route-29'], seed: 'SEED-BOMB', seq: 3, kind: 'jump', at: now - 5000, bouts: { p1: 1 } }),
+  'draw:types': e({ types: { all: 'fire' }, pools: { all: ['fire', 'water'] }, fallback: false, seed: 'SEED-TYPES', at: now - 90000 }),
+  'where:p2': e({ gen: 4, id: 1, name: 'Violet Gym', at: 9, fight: { kind: 'trainer', species: 95, level: 14, boss: true } }),
+  // the bomb went off on Cherrygrove's group (Ben's Pokémon fell): with "costs lives" that cost two
+  'pair:cherrygrove': e({ state: 'dead', diedAt: 5, by: 'p2', bomb: 1, relink: 'done', killer: { species: 241, level: 19, kind: 'trainer' } }),
+});
+
+test('challenge modes: the snapshot carries what their widgets show – and no seeds or signatures', () => {
+  const plain = overlaySnapshot(manifest(), doc());
+  assert.equal(plain.modes, null, 'a run without modes: nothing');
+  assert.equal(plain.typeNames, undefined);
+  const S = overlaySnapshot(manifest(), modesDoc(), { typeName: (k) => ({ fire: 'Feuer', water: 'Wasser' })[k] || null });
+  const text = JSON.stringify(S);
+  for (const bad of ['SEED-', 'SIG-', 'secret note']) assert.ok(!text.includes(bad), `leaks ${bad}`);
+  assert.deepEqual(S.modes.on, ['lives', 'roulette', 'typeLottery', 'bossDeath', 'tightCaps', 'bomb', 'randomLink']);
+  assert.deepEqual([S.modes.roulette.area, S.modes.roulette.seq, S.modes.roulette.nextBadge, S.modes.roulette.cands], ['route-29', 1, 2, ['route-29']]);
+  assert.deepEqual([S.modes.bomb.area, S.modes.bomb.kind, S.modes.bomb.blast, S.modes.bomb.lives], ['route-29', 'jump', 'lives', 2]);
+  assert.equal(S.modes.types.types.all, 'fire');
+  assert.equal(S.typeNames.fire, 'Feuer', 'type names in the overlay’s language');
+  assert.equal(S.typeNames.dragon, 'dragon', 'unknown names fall back to the key');
+  assert.deepEqual(S.modes.boss.onTheLine, { p1: false, p2: true }, 'Ben is in a boss battle');
+  assert.equal(S.doc['where:p2'].fight.boss, true);
+  assert.equal(S.modes.tightCaps, 5);
+  assert.deepEqual(S.modes.lives, { total: 5, pool: 'shared', pools: { all: { left: 3, used: 2, out: false } } }, 'the explosion cost two lives');
+  assert.deepEqual(S.modes.blame, { players: { p1: 0, p2: 1 }, top: ['p2'], ender: null });
+  assert.equal(S.areas['route-29'], 'Route 29');
+  // a solo Nuzlocke: no Random link, no blame
+  const solo = overlaySnapshot(manifest({ mode: 'nuzlocke', players: { p1: { name: 'Ana' } } }), modesDoc());
+  assert.ok(!solo.modes.on.includes('randomLink'));
+  assert.equal(solo.modes.blame, null);
+});
+
+test('challenge modes: alerts for the roulette’s pick, the bomb going off, a Random link victim and a run a mode ended', () => {
+  const now = 1_000_000;
+  const seen = new Set();
+  const S1 = overlaySnapshot(manifest(), modesDoc(now));
+  assert.deepEqual(alertsBetween(null, S1, seen, now), []);
+  const d = modesDoc(now);
+  // a new spin after a badge …
+  d['draw:roulette'] = e({ area: 'route-29', cands: ['route-29'], seed: 'S2', seq: 2, badges: 2, reason: 'badge', at: now - 200, by: 'p1' });
+  // … the bomb's explosion logged with its cost …
+  d['feed:bomb-blast-1'] = e({ at: now - 100, type: 'mode', mode: 'bomb', area: 'cherrygrove', slot: 'p2', msg: { key: 'feed.bombBlast', vars: { n: 2 } } });
+  // … and a Random link draw: Ana's Pokémon fell at Cherrygrove, Ben's Route 29 Pokémon (Rattata) died instead – his
+  // Geodude moved to Route 29 and is linked with Ana's Pip now (the encounters are already swapped)
+  d['draw:link:cherrygrove'] = e({ area: 'cherrygrove', by: 'p1', diedAt: 5, victims: { p2: { area: 'route-29', x: 'k:x', b: 'k:b' } }, seed: 'S3', at: now - 50 });
+  d['enc:cherrygrove:p2'] = e({ outcome: 'caught', species: 19, level: 5, nickname: 'Ratty' });
+  d['enc:route-29:p2'] = e({ outcome: 'caught', species: 74, level: 7, nickname: '' });
+  d['feed:link-cherrygrove-p2-5'] = e({ at: now - 40, type: 'mode', mode: 'randomLink', area: 'cherrygrove', slot: 'p2' });
+  d['feed:link-cherrygrove-p3-5'] = e({ at: now - 40, type: 'mode', mode: 'randomLink', area: 'cherrygrove', slot: 'p3' }); // (one alert per draw)
+  d['feed:types'] = e({ at: now - 30, type: 'mode', mode: 'typeLottery' }); // (shown by the type wheel, no alert)
+  d['run:status'] = e({ state: 'failed', reason: 'roulette', area: 'route-29', at: now, by: 'p1' });
+  const S2 = overlaySnapshot(manifest(), d);
+  const out = alertsBetween(S1, S2, seen, now);
+  assert.deepEqual(out.map((a) => a.type), ['bomb', 'link', 'roulette', 'run']);
+  const [bomb, link, roulette, run] = out;
+  assert.deepEqual([bomb.area, bomb.n, bomb.members.map((m) => m.species)], ['cherrygrove', 2, [41, 19]]);
+  assert.equal(link.victims.length, 1);
+  assert.deepEqual(link.victims[0], { slot: 'p2', area: 'route-29', label: 'Route 29', victim: { species: 19, nick: 'Ratty' }, partner: { species: 74, nick: '' }, with: [{ slot: 'p1', species: 16, nick: 'Pip' }] });
+  assert.deepEqual([roulette.area, roulette.respin, roulette.members.map((m) => m.slot)], ['route-29', true, ['p1', 'p2']]);
+  assert.equal(run.reason, 'roulette');
+  assert.deepEqual(alertsBetween(S2, S2, seen, now), [], 'each alert once');
+  // an old pick that only now reaches the overlay is no news
+  const d3 = modesDoc(now);
+  d3['draw:roulette'] = e({ area: 'route-29', cands: ['route-29'], seq: 5, badges: 4, at: now - 10 * 60 * 1000 });
+  assert.deepEqual(alertsBetween(S2, overlaySnapshot(manifest(), d3), new Set(seen), now).filter((a) => a.type === 'roulette'), []);
+});
+
+test('challenge modes: their widgets have fixed sizes too', () => {
+  for (const w of MODE_WIDGETS) assert.ok(WIDGETS.includes(w), w);
+  for (const w of ['boss', 'blame']) {
+    for (const layout of ['h', 'v']) {
+      const a = overlaySize(w, 1, { layout });
+      const b = overlaySize(w, 4, { layout });
+      assert.ok(b[0] >= a[0] && b[1] >= a[1], `${w} ${layout}: room for every player`);
+    }
+  }
+  assert.deepEqual(overlaySize('roulette', 4), overlaySize('roulette', 1), 'the wheel is the same for any number of players');
 });
 
 test('helpers: status bytes, play time, OBS URL with its layer size', () => {

@@ -5,6 +5,7 @@
 // (ld a,[nn] / ld [nn],a / ld hl,nn …), and a hack's code names the moved address as often as the retail game names the
 // original one. So the shift is the one that the code's references agree on for the most-used variables (the party
 // count, the battle mode, the current map), and each address of the memory table follows it where the code agrees.
+import { findEntry } from './parse.mjs';
 
 // opcodes followed by a 16-bit address: ld a,[nn] · ld [nn],a · ld hl,nn · ld de,nn · ld bc,nn
 const OPS = new Set([0xfa, 0xea, 0x21, 0x11, 0x01]);
@@ -88,4 +89,116 @@ export function shiftEntry(entry, shift) {
     return out;
   };
   return walk(entry);
+}
+
+// ---- other languages: every address confirmed by the ROM's own code -------------------------------------------------
+// A Game Boy cart says little about its language: the German Red is "POKEMON RED" like the English one, only Gold,
+// Silver and Crystal name it in their manufacturer code (AAUD …). The European versions keep the English struct layout
+// (names of 11 bytes – the Japanese of 6, which is why a Japanese cart is never read with an English entry: findEntry),
+// but whether their variables sit where the English ones do only their code can say. gbConfirm asks it: the anchors
+// (the party count, the battle mode, the current map) must be named often at one shift – the same one –, and then every
+// address of the entry on its own: named by the code at the shifted place, or fixed by the struct layout to an address
+// that is (the party's species list right after its count …). What the code doesn't confirm isn't read.
+
+/** Code references that confirm an address on its own (the English games name each of their variables 2–200 times). */
+const CONFIRM_REFS = 2;
+/** The least-named anchor at the chosen shift: as gbWramShift's evidence for a moved bank. */
+const ANCHOR_REFS = 8;
+
+/** Address fields whose place the struct layout ties to another field's: [field, base field, distance(entry)]. */
+const STRUCT_TIES = [
+  ['partySpeciesAddr', 'partyCountAddr', () => 1],
+  ['partyAddr', 'partyCountAddr', () => 8], // (count, six species, 0xFF)
+  ['otNamesAddr', 'partyAddr', (e) => 6 * (e.structSize || 0)],
+  ['nicknamesAddr', 'otNamesAddr', (e) => 6 * (e.nameLength || 0)],
+  ['box.speciesAddr', 'box.countAddr', () => 1],
+  ['box.monsAddr', 'box.countAddr', () => 22], // (count, 20 species, 0xFF)
+  ['box.otNamesAddr', 'box.monsAddr', (e) => 20 * (e.box?.structSize || 33)],
+  ['box.nicknamesAddr', 'box.otNamesAddr', (e) => 20 * (e.nameLength || 0)],
+];
+
+/** The fields the team can't be read without. */
+export const GB_PARTY_FIELDS = ['partyCountAddr', 'partySpeciesAddr', 'partyAddr', 'otNamesAddr', 'nicknamesAddr'];
+
+/**
+ * Does a Game Boy ROM's code agree with a memory-table entry (and its maps.json entry)? → { ok, delta, score, fields:
+ * { 'partyAddr': 'code' | 'struct' | null, … }, why? } – `ok` when the anchors are named at least ANCHOR_REFS times each
+ * at one shift (0 included), `fields` how each address of the entry is confirmed there (null: not at all). Never throws.
+ */
+export function gbConfirm(rom, entry, mapEntry = null, { range = 0x80 } = {}) {
+  try {
+    if (!rom || !entry || entry.gen > 2) return { ok: false, why: 'entry' };
+    const refs = wramRefs(rom);
+    const count = (a) => (isWram(a) ? refs[a - 0xc000] : 0);
+    const anchors = [entry.partyCountAddr, entry.inBattle?.addr, mapEntry?.mapGroupAddr, mapEntry?.curMapAddr].filter(Boolean).map(hex);
+    if (!anchors.length) return { ok: false, why: 'anchors' };
+    const score = (d) => Math.min(...anchors.map((a) => count(a + d)));
+    let best = { delta: 0, score: score(0) };
+    for (let d = -range; d <= range; d++) {
+      const sc = score(d);
+      if (sc > best.score) best = { delta: d, score: sc };
+    }
+    if (best.score < ANCHOR_REFS) return { ok: false, why: 'anchors', delta: best.delta, score: best.score };
+    const d = best.delta;
+    const all = [...addressFields(entry), ...addressFields(mapEntry || {}).map(([p, a]) => [['map', ...p], a])];
+    const at = new Map(all.map(([p, a]) => [p.join('.'), a]));
+    const fields = {};
+    for (const [p, a] of all) fields[p.join('.')] = count(a + d) >= CONFIRM_REFS ? 'code' : null;
+    // the struct layout: an address at its fixed distance from a confirmed one is confirmed with it (in the order above)
+    for (const [f, base, dist] of STRUCT_TIES) {
+      if (!at.has(f) || !at.has(base) || fields[f]) continue;
+      if (fields[base] && at.get(f) - at.get(base) === dist(entry)) fields[f] = 'struct';
+    }
+    return { ok: true, delta: d, score: best.score, fields, addrs: Object.fromEntries(at) };
+  } catch {
+    return { ok: false, why: 'error' };
+  }
+}
+
+/** A copy of `entry` with the addresses gbConfirm found moved by its shift; `why` lists what isn't confirmed. */
+function confirmedEntry(entry, check) {
+  const d = check.delta || 0;
+  const miss = Object.entries(check.fields).filter(([p, v]) => !v && !p.startsWith('map.')).map(([p]) => p);
+  if (GB_PARTY_FIELDS.some((f) => miss.includes(f))) return { entry: null, why: 'party', missing: miss };
+  const moved = {};
+  for (const [p, v] of Object.entries(check.fields)) {
+    const n = check.addrs?.[p];
+    if (v && d && Number.isInteger(n) && isWram(n)) moved[`0x${n.toString(16).toUpperCase()}`] = `0x${(n + d).toString(16).toUpperCase()}`;
+  }
+  const out = d ? shiftEntry(entry, { moved }) : { ...entry };
+  // what the code doesn't confirm is left out: the battle (both its blocks are needed – parse.mjs battleGB), the badges,
+  // the PC box
+  const gone = (pre) => miss.some((p) => p === pre || p.startsWith(`${pre}.`));
+  if (gone('battleEnemy') || gone('inBattle')) Object.assign(out, { battleEnemy: null, inBattle: null, liveBattleHp: null });
+  else if (gone('liveBattleHp')) out.liveBattleHp = null;
+  if (gone('badges')) out.badges = null;
+  if (gone('box')) out.box = null;
+  out.wram = { delta: d, moved, confirmed: true, missing: miss };
+  return { entry: out, why: null, missing: miss };
+}
+
+/**
+ * The entry the live readers use for a Game Boy game, from the ROM's own data (server/lib/romloc.mjs romData: `header`
+ * with the cart's region, global checksum and – for a catalog ROM – language; `vanilla`; `wram` a hack's shift; `gbCheck`
+ * gbConfirm's answer). `entry` = what findEntry found from what the page knew, `table` = addresses.json (the entry is
+ * looked up again with the whole header). → { entry, why }: entry null when nothing may be read – `why` 'romdata' (the
+ * ROM's data isn't there), 'japan', 'unknown' (no entry), 'unconfirmed' (another language whose code doesn't confirm the
+ * team's addresses). Gen 3+ entries come back as they are.
+ */
+export function gbLiveEntry(entry, own, table = null) {
+  if (!entry || entry.gen > 2) return { entry, why: null };
+  const h = own?.header;
+  if (!h?.system) return { entry: null, why: 'romdata' };
+  const e = table ? findEntry(table, { platform: h.system, code: h.code, title: h.title, region: h.region, checksum: h.checksum, lang: h.lang }) : entry;
+  if (!e) return { entry: null, why: h.region === 0 || h.lang === 'jp' ? 'japan' : 'unknown' };
+  // another language (`confirm` – findEntry) or a cart that isn't the English one: only what its code confirms
+  if (e.confirm) {
+    const c = own.gbCheck;
+    if (!c?.ok || !c.fields) return { entry: null, why: 'unconfirmed' };
+    const r = confirmedEntry(e, c);
+    return r.entry ? { entry: r.entry, why: null } : { entry: null, why: 'unconfirmed' };
+  }
+  // a hack that moved its RAM (gbWramShift – Crystal Legacy): as before
+  const wram = own.vanilla ? null : own.wram;
+  return { entry: wram ? { ...shiftEntry(e, wram), wram } : e, why: null };
 }

@@ -6,7 +6,7 @@
 // formed in place from two running games – the same consoles a fresh link host forms, each game alone again afterwards.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, existsSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
@@ -213,10 +213,10 @@ function drive(exe, args) {
   };
   return h;
 }
-const startEngine = (dir, { system = 'gb', rom = gbRom(), sram = null, state = null, model = 'cgb' } = {}) => {
+const startEngine = (dir, { system = 'gb', rom = gbRom(), sram = null, state = null, model = 'cgb', clock = 0 } = {}) => {
   const file = join(dir, system === 'gba' ? 'test.gba' : 'test.gb');
   writeFileSync(file, rom);
-  return drive(engine, engineArgs({ system, rom: file, sram, state, model }));
+  return drive(engine, engineArgs({ system, rom: file, sram, state, model, clock }));
 };
 const startRetro = (dir, { system = 'gb', rom = gbRom(), state = null } = {}) => {
   const file = join(dir, system === 'gba' ? 'test.gba' : 'test.gb');
@@ -377,6 +377,36 @@ for (const system of ['gb', 'gba']) {
   });
 }
 
+test('the engine alone: the game clock (--clock) moves a clock cartridge forward and back – the fast player\'s way', { skip: skip || (!readFileSync(engine).includes('--clock') && 'an engine without --clock (npm run native)') }, async () => {
+  const dir = tmp('gameclock');
+  const clockOf = (s) => ((s.readUInt32LE(8192 + 12) | (s.readUInt32LE(8192 + 16) & 1) << 8) * 86400) + s.readUInt32LE(8192 + 8) * 3600 + s.readUInt32LE(8192 + 4) * 60 + s.readUInt32LE(8192);
+  const run = async (opts) => {
+    const h = startEngine(dir, { rom: gbRom(0x10), ...opts });
+    await h.until(() => h.ev('loaded').length);
+    await h.step(BOOT_FRAMES);
+    h.send(NCMD.QUIT);
+    assert.equal(await h.exit, 0);
+    return h.srams.at(-1);
+  };
+  try {
+    const save = Buffer.alloc(8192 + 48);
+    [6, 5, 4, 3, 0].forEach((v, i) => { save.writeUInt32LE(v, 8192 + i * 4); save.writeUInt32LE(v, 8192 + 20 + i * 4); });
+    save.writeBigUInt64LE(BigInt(Math.floor(Date.now() / 1000) - 600), 8192 + 40);
+    const file = join(dir, 'clock.srm');
+    writeFileSync(file, save);
+    let out = await run({ sram: file, clock: 3 * 60 });
+    const ahead = clockOf(out) - clockOf(save);
+    assert.ok(ahead >= 3 * 3600 + 590 && ahead <= 3 * 3600 + 720, `3 h 10 min later, got ${ahead} s`);
+    out[0] ^= 0xff; // (the engine's Game Boy is deterministic: the same RAM again would be no new save to hand out)
+    writeFileSync(file, out);
+    out = await run({ sram: file });
+    const back = clockOf(out) - clockOf(save);
+    assert.ok(back >= 590 && back <= 720, `back to 10 minutes later, got ${back} s`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('the engine alone: a clock cartridge\'s save carries the clock out and back in (the 48-byte footer)', { skip }, async () => {
   const dir = tmp('rtc');
   try {
@@ -431,7 +461,13 @@ test('the engine alone: WATCHED right before each picture; fast-forward sound sp
     await new Promise((r) => setTimeout(r, 500));
     const fast = await second();
     assert.ok(fast > rate * 0.5 && fast <= rate * 1.2, `4×: ${fast}`);
-    assert.ok(h.ev('stats').at(-1).speed > 3, 'it reaches 4×');
+    // (the speed the engine reports is what it really managed: on a machine busy with the whole suite a single report
+    // can come in under 3× – any report since the speed change reaching it shows fast-forward works; a few seconds more
+    // for it on a busy machine, never a lower bar)
+    const since = h.ev('stats').length;
+    const at4 = () => h.ev('stats').slice(Math.max(0, since - 3)).some((e) => e.speed > 3);
+    await h.until(at4, 5000).catch(() => {});
+    assert.ok(at4(), `it reaches 4× (${h.ev('stats').slice(-5).map((e) => e.speed).join(', ')})`);
     const pictures = h.videos.length;
     await new Promise((r) => setTimeout(r, 1000));
     assert.ok(h.videos.length - pictures < 75, 'about 60 pictures a second while fast-forwarding');

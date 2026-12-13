@@ -3,16 +3,18 @@
 // sid/system/mode/version sent, silent when offline – and the /api/presence route against a mock bot (never the real one).
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync, mkdirSync } from 'node:fs';
-import { join } from 'node:path';
+import { mkdtempSync, rmSync, writeFileSync, mkdirSync, existsSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { presenceLoop, presenceSystem, presenceBody } from '../web/lib/presence.mjs';
 import { createPresence, presenceOf } from '../server/lib/presence.mjs';
 import { LIVE_RUNS_URL, LIVE_RUNS_FALLBACK_URL } from '../server/lib/liveruns.mjs';
+import { CONFIG_PATH } from '../server/lib/paths.mjs';
 
 const DATA = mkdtempSync(join(tmpdir(), 'souldew-presence-'));
 process.env.SLS_DATA_DIR = DATA;
+const USAGE_FILE = join(dirname(CONFIG_PATH), 'usage.json');
 
 /** Fake timers: intervals and timeouts that only run when the test says so. */
 function fakeTimers() {
@@ -199,6 +201,10 @@ before(() => (starting = (async () => {
   process.env.SOULDEW_LIVE_URL = `http://127.0.0.1:${bot.address().port}`;
   mkdirSync(DATA, { recursive: true });
   writeFileSync(join(DATA, 'config.json'), JSON.stringify({ onboarded: true }));
+  // a usage record from 3.0.1–3.1 (the daily count ran under the "playing now" switch then): without consent it goes.
+  // (next to the config file the server really uses – server/lib/paths.mjs was loaded before SLS_DATA_DIR was set)
+  mkdirSync(dirname(USAGE_FILE), { recursive: true });
+  writeFileSync(USAGE_FILE, JSON.stringify({ firstUse: '2026-11-22', days: ['2026-11-22'], sent: '2026-11-22', wasNew: false }));
   const { startServer } = await import('../server/app.mjs');
   app = await startServer({ port: 0, background: false });
 })()));
@@ -240,4 +246,44 @@ test('route: /api/presence forwards while on, the setting shows in the status, s
   await call('POST', '/api/presence', { playing: false });
   assert.equal(seen.at(-1).body.stop, true);
   assert.equal((await call('POST', '/api/presence', { system: 'gba', mode: 'junk' })).body.sent, false);
+});
+
+test('the daily usage count is on unless switched off (3.3.1): on for an install that never chose, off stays off, its record deleted when switched off', async () => {
+  await starting;
+  const file = USAGE_FILE;
+  // an install that never chose: no usageCount in its config (the config file persists between test runs – clear it)
+  const cfg = existsSync(CONFIG_PATH) ? JSON.parse(readFileSync(CONFIG_PATH, 'utf8')) : {};
+  delete cfg.usageCount;
+  writeFileSync(CONFIG_PATH, JSON.stringify(cfg));
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, true, 'on unless switched off');
+  await call('POST', '/api/config', { usageCount: 'yes' });
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, true, 'anything but a real false keeps it on');
+  writeFileSync(file, JSON.stringify({ firstUse: '2026-11-22', days: ['2026-11-22'] })); // (what a ping would keep)
+  await call('POST', '/api/config', { usageCount: false });
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, false);
+  assert.equal(existsSync(file), false, 'switched off: the dates on this computer are deleted at once');
+  await call('POST', '/api/config', { presence: false });
+  await call('POST', '/api/config', { presence: true });
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, false, 'the "playing now" switch doesn’t touch it – off stays off');
+  await call('POST', '/api/config', { usageCount: true });
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, true);
+});
+
+test('the one-time usage question: closing is stored as a dismissal, an answer stays, the switch counts as an answer', async () => {
+  await starting;
+  const ask = async () => (await call('GET', '/api/status')).body.config.usageAsk;
+  await call('POST', '/api/config', { usageAsk: { answer: null, dismissed: 1, lastDismiss: '2026-12-06' } });
+  // (the switch test before may have answered already – start from a clean dismissal)
+  const a = await ask();
+  assert.equal(a.dismissed >= 1, true);
+  await call('POST', '/api/config', { usageCount: true, usageAsk: { answer: 'yes', dismissed: 1, lastDismiss: '2026-12-06' } });
+  assert.equal((await ask()).answer, 'yes');
+  assert.equal((await call('GET', '/api/status')).body.config.usageCount, true);
+  await call('POST', '/api/config', { usageAsk: { answer: null, dismissed: 0 } });
+  assert.equal((await ask()).answer, 'yes', 'an answer is never wiped by a later post');
+  assert.equal((await ask()).dismissed, 1, 'nor the dismissal count lowered');
+  await call('POST', '/api/config', { usageCount: false });
+  assert.equal((await ask()).answer, 'no', 'switching off in Settings is an answer too');
+  await call('POST', '/api/config', { usageAsk: 'junk' });
+  assert.equal((await ask()).answer, 'no');
 });

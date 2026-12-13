@@ -346,6 +346,7 @@ console's `done` / `have` / buttons sent and received / last frame received per 
   - Messages: `link-invite / accept / refuse / save / go / input / hash / need / bye`.
   - Inputs are batched: one message per frame when the data channel is direct, four frames per message when relayed.
   - When WebRTC is down, the MQTT fallback carries everything except inputs. A session needs a data channel (direct or TURN). Without one the UI says "No direct connection – link sessions need one (TURN off)".
+  - After a connection is built anew (sleep, a network change, Disconnect/Connect) a direct link can look up and carry nothing: Trystero can drop a peer without `onPeerLeave` (a replaced connection whose handshake never finished), or keep a channel that delivers nothing – the Android two-emulator test saw invites vanish ("no answer"). So (3.0.2, `web/lib/sync.mjs`): a peer Trystero no longer lists (`getPeers`) or that sent nothing for three heartbeats (`P2P_SILENT`, 45 s – every peer sends `alive` every 15 s) no longer counts as direct (its messages take the relay; anything heard from it again brings it back, a link that stays down is rejoined), and invite / accept / refuse / bye go over the relay as well (`sendLink(…, { always })`, a `lid` so the partner handles one copy). Checked in the app on one Mac (`scripts/link-e2e.mjs --host/--join … --reconnect <frame>` / `--relink`): a P2P rejoin mid-session (GB both sides, GBA, DS) and before the invite, and a whole new connection before the invite – every session ran to its end in step.
 - **TURN (built).** Strict NATs (mobile hotspots, some ISPs) need a relay.
   - The Worker (`souldew-discord`, feature `link`, `src/features/link.js`) serves `GET /link/ice[?run=<hex>]`: it calls Cloudflare Realtime TURN `…/turn/keys/<TURN_KEY_ID>/credentials/generate-ice-servers` with the `TURN_KEY_API_TOKEN` secret and answers `{ iceServers, ttl: 7200, turn: true }` (port-53 URLs dropped). 20 requests per IP per hour (the live feature's D1 counter); STUN only (`turn: false`) when the secrets are missing or Cloudflare fails. Checked against the real TURN key.
   - The app's server proxies it (`GET /api/link/ice`, `server/lib/linkice.mjs`, cached for 80 % of the credentials' life); the page hands the entries to Trystero as `turnConfig` (added to its default STUN servers), so the direct path is still tried first.
@@ -381,11 +382,12 @@ the same hash sha256 on both, the route "direct". The real Mac ↔ Windows run i
 ## 7. Saves, ROMs and the tracker
 
 - **ROMs never cross the network.** Every seat's ROM must exist locally.
-  - Randomized or patched runs: `build.mjs` builds every slot (default "both of us/all of us") and records `outputs[slot].sha1`. A missing partner ROM is rebuilt with one click (same base ROM, patch and seed). The SHA-1 must equal the partner's.
+  - Randomized or patched runs: `build.mjs` builds every slot (default "both of us/all of us") and records `outputs[slot].sha1` – and what it was built from (`outputs[slot].gameId`, `.baseCrc`). A missing partner ROM is rebuilt with one click (same base ROM, patch and seed). The SHA-1 must equal the partner's.
+  - Randomized own-world runs (no patch, no ROM hack, not "Same world for everyone" – `ownWorldJoin`) take another release or the other edition of a pair (e.g. Black ↔ White): a player who joined with one plays that copy with the host's settings and their seat's seed (`randomizer.seeds[slot]`, in every player's run) – a world of their own. Each seat announces its `base` (`{ game, crc }`, `ownSeat`) with its SHA-1 in the invite/accept; a partner's computer rebuilds that seat from its own copy of exactly that release (`/api/link/build` with `base`, `partnerSeat`: only that slot's files – the run's own game, base ROM and patch stay the ones played there). Without that copy the bar names the edition and release to add. A joiner off the host's base keeps it in `hostBase`; a partner whose app announces no `base` (an older souldew) would build that joiner's seat from the host's game, so `/api/link/resolve` answers `outdated` and the session ends: the joiner (and any other player on this version) sees "{name} needs to update souldew" (`linkUpdatePair`); the older app is sent `bye` with the reason `linkMissing` ("This version of souldew can't link games yet – update it on both computers", a text every 3.0 build has) and the real one in `why`. A DS session never gets that far: a partner before 3.0.2 ends it with `linkOlder` (`DS_MAC_CAP`). Checked with UPR on Black ↔ White and Ruby ↔ Sapphire: each computer's rebuild of the other seat is byte-identical (`test/pair-rando-upr.test.mjs`). With the same seed both editions roll the same Pokémon types and starters; the encounters, trainers and gifts differ – the spoiler view shows a partner's seat built from the other edition as "a world of their own" (the joiner's doc entry `player:<slot>.game`).
   - Plain runs where both play the **same** game: the player's own copy is used for both seats if the SHA-1s match.
   - Plain runs with **different** games (Emerald ↔ FireRed, HeartGold ↔ SoulSilver pair runs): each peer needs the other's game file. Decided: the player picks it from their own library, souldew checks it by SHA-1.
   - **How a seat's file is found** (`server/lib/linkroms.mjs`, every peer for every seat, only by SHA-1): the run's build for that slot → any other build of the run with that SHA-1 (both play the same file) → a file picked earlier (remembered per SHA-1 in `link-roms.json` in the run folder) → a library ROM with the partner's CRC32 (plain runs announce it with the SHA-1), confirmed by hashing; a zipped one is unpacked into the run folder. Each player announces only their own game's SHA-1 (and CRC for plain runs).
-  - When a seat's file isn't found, the bar says so before the link starts: **"Pick your copy of it"** (a library game; a file that isn't in the library can be added from there – it is then found by its checksum) or, for randomized/patched runs joined before every player's game was built, **"Build Tim's game"** (`/api/link/build`: that slot from the run's base ROM, patch, settings and seed).
+  - When a seat's file isn't found, the bar says so before the link starts: **"Pick your copy of it"** (a library game; a file that isn't in the library can be added from there – it is then found by its checksum) or, for randomized/patched runs joined before every player's game was built (or a partner on the other edition of a randomized pair run), **"Build Tim's game"** (`/api/link/build`: that slot from the run's base ROM – the partner's edition and release when they announced another – patch, settings and seed).
 - **Saves.** The partner's save travels deflated and encrypted (128 KB GBA flash → ~20–40 KB) and is SHA-1-checked. It is used only inside the session and deleted at the end.
 - **Write-back.**
   - The session's local-seat SRAM messages go through the **existing** fast-player path (`NativeSessions.onMessage` / the page's `emu-saved` → the run's save file).
@@ -439,9 +441,12 @@ recorded battles:
 
 Not supported (no wager offered; the log gets no result): Gen 1/2 in other languages (their RAM differs), Emerald DE (its RAM is the English game's – shown in the 3.0 acceptance – but its link battles weren't recorded, so it stays off),
 the DS games in other languages (their static data sits elsewhere: German Platinum, German HG/SS …), hacks whose RAM
-moved, four DS players (who fought whom can't be told from counters), White 2 (its save data, money and records read
-right in a running White 2 – the same pointer as Black 2's –, but no link battle of it was recorded yet: off until one
-is; its link-room sign too). Gen 5 draws: the record after the losses (15) is
+moved, four DS players (who fought whom can't be told from counters). White 2 (US/EU) counts since 3.0.2: checked in a
+running White 2 (30 Nov 2026, the link host alone, Hugh's battle at the Aspertia lookout) – header IRDO, the save data
+behind the main pointer +0x920 (the trainer, ₽3,000 → ₽3,500 after the win), the records decode (24 went up by one, as
+in Black's battles) and the battle flag 0x021B5178 reads 0x2100 in the battle, something else in the field. A White 2
+link battle itself (records 12/13/14 – Black 2's code, the same save layout) wasn't run; its link-room sign stays off
+until one is. Gen 5 draws: the record after the losses (15) is
 likely the draws but no draw was seen – a draw counts as nothing (no winner, nobody pays).
 
 **Agreement.** At the session's end (before each console goes on alone) every peer writes what it read into the run
@@ -518,7 +523,7 @@ Goal: partners walk visibly in your game, on the same map, and you can walk up t
 
 GBA-PK's approach injects NPC objects into game RAM per ROM revision, which breaks on randomizers and is CC BY-NC. souldew's version is an **overlay drawn by souldew** over the emulator picture, fed by RAM reads. Nothing is written into the game.
 
-**Status (branches `feat/shared-world`, `feat/30-world-plus`, `feat/30-world-gb`, `feat/30-world-ds`): Gen 1, 2, 3 and 4 (Platinum, HeartGold/SoulSilver) work in the app** – Red, Blue, Yellow, Gold, Silver, Crystal, Ruby, Sapphire, Emerald, FireRed and LeafGreen (Gen 3 also in German: Rubin, Saphir, Smaragd, Feuerrote, Blattgrüne) tested end to end with two to four scratch profiles (`scripts/world-e2e.mjs`). Every player is followed by their lead Pokémon; emotes and rock-paper-scissors (commit–reveal, also from the board for every other game); partners on a connected map show across the edge. The Game Boy games: see [The Game Boy games](#the-game-boy-games-gen-12) below.
+**Status (branches `feat/shared-world`, `feat/30-world-plus`, `feat/30-world-gb`, `feat/30-world-ds`, `feat/33-compat-world`): Gen 1, 2, 3 and 4 (Diamond, Pearl, Platinum, HeartGold/SoulSilver) work in the app** – Red, Blue, Yellow, Gold, Silver, Crystal, Ruby, Sapphire, Emerald, FireRed and LeafGreen (Gen 3 also in German: Rubin, Saphir, Smaragd, Feuerrote, Blattgrüne) tested end to end with two to four scratch profiles (`scripts/world-e2e.mjs`). Every player is followed by their lead Pokémon; emotes and rock-paper-scissors (commit–reveal, also from the board for every other game); partners on a connected map show across the edge. The Game Boy games: see [The Game Boy games](#the-game-boy-games-gen-12) below.
 
 | Game | Status |
 |---|---|
@@ -532,20 +537,23 @@ GBA-PK's approach injects NPC objects into game RAM per ROM revision, which brea
 | FireRed / LeafGreen German (Feuerrote, Blattgrüne rev 0) | **Works** (tested: German LeafGreen ↔ German FireRed, app in German). Own `world` table in `firered_eu`/`leafgreen_eu` (RAM: IWRAM from gMain on 0xB0 lower, EWRAM as in English; ROM addresses per game code `BPRD:0`/`BPGD:0`), every address verified live |
 | FireRed / LeafGreen French, Italian, Spanish | The same entry and RAM as German (two tracker tables say so) – untested; the overworld callback is learned, the sprite and icon tables searched, no map-name popup cut-out |
 | LeafGreen US (rev 0–1) | Same as FireRed US, from `pokeleafgreen*.sym` – untested |
-| Radical Red 4.1 (the "FireRed (patched)" here) | The FireRed US RAM still fits (checked by the literal pools and a live probe), the graphics table is found by the search; its expanded species (1375) have no icon table souldew recognises: **no followers**, partners untested |
-| Emerald/Ruby/Sapphire FR/IT/ES, hacks with moved RAM (CFRU/Unbound …) | No overlay (no verified RAM addresses – no such ROM on the test Mac); the board keeps saying where the partner is. Randomized ROMs work (maps, RAM, sprite and icon tables unchanged). An unknown *revision* of a known game learns its overworld callback and searches the ROM for the sprite tables |
+| Radical Red 4.1 (the "FireRed (patched)" here) | The FireRed US RAM still fits (checked by the literal pools and a live probe), the graphics table is found by the search; its expanded species (1375) have no icon table souldew recognises: **no followers**, partners untested. Not one of FireRed's verified dumps: drawn only once the self-check passed (item 7 below) |
+| Hacks that kept FireRed's/Emerald's game code (CFRU/Unbound …) | They get the base game's table – **gated by the self-check** (item 7): where the player object and SaveBlock1 don't agree the switch says "Unsure" and nothing is drawn. Not run here |
+| Emerald/Ruby/Sapphire FR/IT/ES | No table: the switch is greyed with "Needs the English (US) version of this game" (the board keeps saying where the partner is). Randomized ROMs work (maps, RAM, sprite and icon tables unchanged) once the self-check passed. An unknown *revision* of a known game learns its overworld callback and searches the ROM for the sprite tables |
+| Pokémon Quetzal and other hacks with an entry of their own but no table | Greyed: "Not available for this ROM hack" |
 | Red / Blue (US/EU) | **Works** (tested 19 Nov 2026: Red ↔ Red, Blue ↔ Yellow, Red, Blue, Yellow and Red together, with `--plus`; on the original Game Boy, and Red ↔ Yellow with "Game Boy look" › Color – partners and followers in the green Red's own sprite has there). Every address from `pokered.sym`/`pokeblue.sym`, the camera checked frame by frame against the picture (`--frames`), the START menu lock in the running game. Partners across Pallet Town's edge: unit-tested with Route 1's real alignment; the e2e walker didn't find its way out of Pallet Town's fences, so not run across (the same code carried Crystal ↔ New Bark Town across) |
 | Yellow (US/EU) | **Works** (tested with Blue, see above). Its own Pikachu walking behind you is the game's: souldew draws no second follower then, and your partners see Pikachu follow you (`gameLead`, below) |
 | Gold / Silver (US/EU) | **Works** (tested 19 Nov 2026: Gold ↔ Silver, Silver ↔ Crystal, Crystal, Silver, Gold and Crystal together, with `--plus`; and Red, Blue, Crystal, Silver in one run: each pair sees only its own family). A Gold/Silver map goes out with Crystal's number (`canon`, below) |
 | Crystal (US/EU rev 0) | **Works** (tested with Silver: walking, followers, rock-paper-scissors, the heart, partners across the Route 29 ↔ New Bark Town edge, the camera frame by frame). Rev 1 (`pokecrystal11.sym`) has the same addresses – not run here |
-| Crystal Legacy 1.3.1 (a hack on the Crystal engine) | Partners only, from a static check (not run here): its WRAM is 11 bytes further on – found from the code like the live tracker's (`shared/live/romwram.mjs`) – and its sprite and colour tables are found by their shape; its party icon tables aren't recognised: **no followers** |
-| Polished Crystal, other Gen 1/2 hacks with their own engine | No overlay (no ROM here to verify a table; Polished Crystal's RAM and graphics are its own) |
-| Gen 1/2 in other languages (German …) | No overlay: no such ROM on the test Mac, so no address could be verified |
+| Crystal Legacy 1.3.1 (a hack on the Crystal engine) | Partners only, from a static check (not run here): its WRAM is 11 bytes further on – found from the code like the live tracker's (`shared/live/romwram.mjs`) – and its sprite and colour tables are found by their shape; its party icon tables aren't recognised: **no followers**. A moved WRAM is never on the verified list: drawn only once the self-check passed |
+| Polished Crystal, other Gen 1/2 hacks with their own engine | Crystal's header gives them Crystal's table (moved WRAM found as for Crystal Legacy) – drawn only once the self-check passed (item 7); no ROM here to verify |
+| Gen 1/2 in other languages (German …) | Their headers read as the English game (the title is the same), so they get the English table – **gated by the self-check** (item 7: only the English dumps are on the table's `verified` list). Not run here (no such ROM on the test Mac): where the German RAM is laid out like the English, partners show; where not, the switch says "Unsure" |
 | Platinum (US) | **Works** (tested 19 Nov 2026, 2 players, branch `feat/30-world-ds`): partners drawn into the 3D field with their own overworld sprite from the ROM, names, followers (party icons), A → menu, Wave/emotes/rock-paper-scissors both sides – see "Gen 4 (DS)" below |
 | HeartGold / SoulSilver (US) | **Works** (HeartGold tested 19 Nov 2026, 2 players; SoulSilver has the same addresses – xMAP – untested): as Platinum, outdoors with the perspective camera, lit like the field (evening, night, caves), followers are the game's own overworld Pokémon |
-| Diamond / Pearl, other languages of Gen 4 | Not yet: no field addresses verified (pokediamond has no symbol map, and no D/P save on the overworld was at hand). Diamond, Pearl and Platinum are one family (map headers 0–558 are the same), so the rest is ready for them |
-| Gen 5 | Dropped for now – see the feasibility notes below |
-| 3DS | Not yet – see the feasibility notes below |
+| Diamond / Pearl (US) | **Works** (tested 6 Dec 2026, Pearl ↔ Diamond, Pearl ↔ Pearl and Pearl ↔ Platinum, 2 players, Route 201): partners drawn into the 3D field with their own sprite from the ROM (`hero`/`heroine`), names, followers (party icons), A → menu, Wave; the self-check passes in both games. Addresses and offsets: "Gen 4 (DS)" below. Pearl ↔ Platinum: see there |
+| Gen 4 in other languages | Greyed: "Needs the English (US) version of this game" (the same maps, not the same RAM) |
+| Gen 5 | Greyed: "Not in the Gen 5 games yet" – dropped for now, see the feasibility notes below |
+| 3DS | Greyed: "Not in the 3DS games yet" – see the feasibility notes below |
 
 ### How it works
 
@@ -575,15 +583,21 @@ GBA-PK's approach injects NPC objects into game RAM per ROM revision, which brea
    - Measured with two players on one Mac (see §12 for the numbers per game, before → after).
 4. **Render** (`web/lib/worldoverlay.mjs`): a 240×160 canvas exactly over the picture, scaled by the same CSS size with `image-rendering: pixelated` (nearest neighbour, like the game). Sprites come from **this computer's ROM** at run time (`shared/worldsprites.mjs`: `gObjectEventGraphicsInfoPointers` → graphics info → 4bpp frames, palette by tag from `sObjectEventSpritePalettes`, the game's own animation tables; tables searched for when not at the known address). Animation follows the distance walked (walk, run, Mach/Acro bike, surf). Depth: partners behind your feet line are drawn first, then your own sprite again (its exact current frame from the ROM) where it covers them, then partners in front. Occlusion: each sprite (the partners', and your own when it is drawn again) loses the pixels under the map's top-layer masks at its spot – unless its elevation puts it above BG1 (`sElevationToPriority` < 2: bridges). Nothing is drawn on the map-name popup's rectangle while it shows (with 12 rows extra while it slides in: the tasks come from the 10 Hz mirror). Name tags are crisp HTML in the player's colour; the wave bubble is pixel art (original, no game graphics). Partners show only on the same map of the same game family (Ruby ↔ Sapphire, FireRed ↔ LeafGreen; Emerald ↔ Ruby are not mixed – their map numbering differs).
 5. **Interact**: standing still, facing a partner's tile, A (from the game's own `gMain.heldKeys`, or the fast player's input) → after 110 ms, if the game didn't answer the button itself (a sign, a person: field controls locked), souldew's menu opens over the game and the game pauses: **Trade / Battle / Wave / Cancel** (arrows, Enter/Space and Escape, the mapped A/B keys in the fast player, a controller, the mouse; clicking a name tag opens it too). Trade/Battle call `LinkSessions.invite(kind, [slot])` (the existing invite → Join/Not now flow) and dispatch `sl-world-action` for other integrations; they're disabled with the reason when the run's rules, the link state or a missing direct connection don't allow them. Wave shows the bubble over your avatar on every screen that sees you.
-6. **UX**: one quiet switch in the play view's side column, "Show partners in my game" (per run, this computer only, default on; shows "· 1 here" while someone is on your map). It only appears when this game is supported. Off hides the overlay; your own position still goes out so the partners can see you. Never in link sessions, solo runs or games without tables. A second switch, "Show my Pokémon following me" (every run, this computer only, default on), is independent of it: with partners off your own follower still walks.
-7. **Followers** (`shared/worldicons.mjs`, `shared/world.mjs` `Follower`): Gen 3 retail has no overworld Pokémon, so a follower is the Pokémon's **party-menu icon from this computer's ROM** (32×32, two frames, 4bpp). The three tables lie together in every Gen 3 game and language – `gMonIconTable` (440 pointers by internal species, Egg 412, Unown B–? from 413), `gMonIconPaletteIndices` (440 bytes 0–5), `gMonIconPaletteTable` (6 × { palette, tag 0xDAC0+i }) – and are found by that palette table's tags in one pass (~5 ms; Emerald 0x0857BCA8, FR US 0x083D37A0, FR DE 0x083D30B4, LG DE 0x083D2EF0, Ruby US 0x083BBD20). Species on the wire are National Dex numbers, mapped to the internal index with `gen3_index_to_dex.json` (Unown by its letter, Deoxys with the game's own form icon). The lead is the first party member that isn't an egg and isn't at 0 HP – from live tracking for you, from the partner's message for them. A randomizer changes species, not tables: the icon is right. A hack with more species or other tags isn't recognised: no follower (never a wrong one).
+6. **UX**: one quiet switch in the play view's side column, "Show partners in my game" (per run, this computer only, default on; shows "· 1 here" while someone is on your map). **It is never left out silently**: in every SoulLink or Play together run with partners it is there – where Shared World can't work it is greyed and says why underneath (`shared/worldwhy.mjs` decides, `web/lib/sharedworld.mjs` `worldWhyText` words it, in all five languages): "Not in the 3DS games yet", "Not in the Gen 5 games yet", "Not available for this game yet", "Needs the English (US) version of this game", "Not available for this ROM hack", "Needs the fast player", "Unsure: souldew couldn't confirm where you stand …" (the self-check below), "A trade or battle is running right now" (nobody is drawn then), "Sam plays another game (other maps)", "Sam is offline" (or "your partners …" for more than one). The order: this computer's game first (system, generation, what the player page found in the ROM, its self-check), then the moment, then the partners. While the self-check still runs the switch stays usable with "· checking where you stand …" next to it. Off hides the overlay; your own position still goes out so the partners can see you (once the self-check passed). Never in solo runs. A second switch, "Show my Pokémon following me" (every run, this computer only, default on), is independent of it: with partners off your own follower still walks.
+   - The same rule elsewhere: a link battle without a wager though the run's rule allows one says why next to Battle ("souldew reads the money only in the English version" / "can't read the money in this game yet", `shared/linkbattle.mjs` `wagerWhy`); the cheats menu names the reason when a game has none (a ROM hack, another language, not read yet); the board's Raid button stays, greyed, when the run's rules have raids off.
+7. **Never a wrong picture – the self-check** (`shared/worldcheck.mjs`): a table of RAM addresses is only trusted for the ROMs it was made for. The GBA and Game Boy tables list the CRC32s of those retail dumps (`addresses.json` › `world.verified`, from the catalog; the Game Boy headers say nothing of the language, so a German Red reads as Red). Any other ROM with the same header – another language, a hack on an expanded engine that kept FireRed's code (CFRU/Unbound, Radical Red), a randomized or patched copy, a Game Boy hack whose WRAM moved – and every DS game draws nothing, and sends nothing of you, until what souldew reads agrees with itself three times in a row (sampled from the RAM mirror four times a second, only standing on the overworld). Four failures in a row before that: "unsure" (the switch says so); once trusted, only 20 failures in a row (not a warp's few frames) take it back. The checks – two structures of the game that must say the same thing when the addresses are right, and almost never do by chance when they're wrong:
+   - **DS (Gen 4)**: NitroSystem's `NNS_G3dGlb` starts with its magic word `0x17101610`; the field's `Location` (FieldSystem) names the map the save data in RAM names (LocalFieldData's location, the save found as the live tracker finds it – `shared/live/location.mjs` `gen4SaveLocation`); the player's `MapObject` stands on the tile the save data says.
+   - **GBA (Gen 3)**: the player's object event (`gObjectEvents[gPlayerAvatar.objectEventId].currentCoords − 7`) stands where `SaveBlock1.pos` says, inside the map's layout (`gBackupMapLayout`'s size).
+   - **Game Boy (Gen 1/2)**: the player's tile inside the map's size (`wCurMapHeight`/`Width`); Gen 1 the player's sprite at the screen's centre with picture 1 (`$3C`/`$40`, pokered `ResetPlayerSpriteData`); Gen 2 `wPlayerStruct`'s map position = `wXCoord`/`wYCoord` + 4 (pokecrystal `RefreshPlayerCoords`).
+   The overlay's diagnostics show the verdict (`__world.state().trust`); `test/worldcheck.test.mjs` runs every check on a fake console, passing and failing.
+8. **Followers** (`shared/worldicons.mjs`, `shared/world.mjs` `Follower`): Gen 3 retail has no overworld Pokémon, so a follower is the Pokémon's **party-menu icon from this computer's ROM** (32×32, two frames, 4bpp). The three tables lie together in every Gen 3 game and language – `gMonIconTable` (440 pointers by internal species, Egg 412, Unown B–? from 413), `gMonIconPaletteIndices` (440 bytes 0–5), `gMonIconPaletteTable` (6 × { palette, tag 0xDAC0+i }) – and are found by that palette table's tags in one pass (~5 ms; Emerald 0x0857BCA8, FR US 0x083D37A0, FR DE 0x083D30B4, LG DE 0x083D2EF0, Ruby US 0x083BBD20). Species on the wire are National Dex numbers, mapped to the internal index with `gen3_index_to_dex.json` (Unown by its letter, Deoxys with the game's own form icon). The lead is the first party member that isn't an egg and isn't at 0 HP – from live tracking for you, from the partner's message for them. A randomizer changes species, not tables: the icon is right. A hack with more species or other tags isn't recognised: no follower (never a wrong one).
    - **The trail**: the follower walks the leader's *path* one tile (16 px of path) behind – not a straight line – so it rounds corners, steps out of a door after them and swaps places when they turn back. Fed every picture with the leader's position (yours exact from the camera, a partner's interpolated); crossing into a connected map moves the path along with the frame (`Follower.rekey`: it walks on over a route's edge); a warp or a jump of more than three tiles puts it onto the leader (hidden until they step away – it comes out of the door after them); the first sight of a player puts it one tile behind their back. It faces where it walks (the icons look left; mirrored walking right), changes frame every 8 px walked, stands still with them. Hidden while its player surfs, dives or is hidden.
    - **Drawing**: a sprite like the partners – sorted by its feet line between them and your own sprite (your sprite is drawn again over a follower behind you), cut by the map's top layer at the leader's elevation, clipped by the map-name popup; its lowest opaque pixel stands on the tile's bottom row. A shiny lead gets a small original sparkle every 2.4 s (Gen 3 icons have no shiny colours). It **overlaps people, walls and doors**: the game doesn't know it's there (nothing is written into the game), just like the partners.
    - **On the wire**: an optional 9th element of the world message, `{ f: [species, flags], z: [w, h] }` (flags: bit 0 shiny, bits 1–5 the form; `f: 0` = nobody follows; `z` the sender's map size, for connected maps). Sent when it changes and with the once-a-second heartbeat (and every relay message), so it costs ~0 bytes while walking. 3.0 builds from before it read only elements 0–7 and never see it (`test/worldplus.test.mjs` keeps a copy of their parser). Your partners always see your follower; the switch only changes your own picture.
-8. **Emotes**: Wave plus a heart, "!", "?" and "GG" – a row in the A menu, original pixel art in a speech bubble (`web/lib/worldart.mjs`). `{ t: 'wave' }` as before (older builds show it), `{ t: 'emote', e }` for the new ones (older builds ignore them). A token bucket on both ends: 4 at once, then one every 2.5 s – a partner's client that sends more gets 5 bubbles and then nothing.
-9. **Rock-paper-scissors** (`shared/rps.mjs`, `web/lib/worldrps.mjs`, `web/views/rps.mjs`): from the A menu (or a name tag), the hand on a partner's tile, or the board's log ("Play against: …", best of 1 or 3) – the board works for every game, Gen 1 to 3DS, since it only needs the run's peer channel. **Commit–reveal**: each side first sends SHA-256 over `souldew-rps|game|round|slot|hand|nonce` (16 random bytes); the hands go out only once both commitments are in; a hand that doesn't match its commitment is refused (the game doesn't count, both screens say so); the slot in the hash makes copying the other's commitment useless; a reveal that arrives before your own commitment is kept back. Time: 10 s to pick (no pick in the first round = no game; later = a loss), 6 s to show your hand once both picked – **not showing it after seeing the other's is a loss**, so leaving can't undo a defeat. A draw is played again (5 rounds at most, then a draw); best of 3 goes to two wins. In a Gen 3 game on the overworld the picker opens in the picture (the game waits while you pick, ≤ 10 s; ◀ ▶, A, B to pass, a controller, the mouse) and the hands pop up over both heads (the losing one fades) – partners on the same map see them too. Otherwise (another generation, Shared World off, a battle or a menu on screen when the challenge came) a small card at the bottom of the app. One game per pair; three challenges, then one every 20 s (the receiver ignores more). The player who asked writes one line into the run's log: "Sam beat Tim at rock-paper-scissors" (best of 3 with the score; "… (Tim gave up)" for a forfeit; draws too). Messages: `{ t: 'rps', op: 'ask' | 'c' | 'v' | 'x', id, to, … }` on the world action, over the relay for partners without a direct link (older builds ignore them – the asker sees "didn't answer").
-10. **Connected maps**: the local map's size (its layout in the ROM) and connections (`gMapHeader.connections` → { direction, offset, map }) place a partner on a neighbouring map in your frame (pokeemerald `Fill*Connection`: south at your height + offset, east at your width, north and west at minus *their* size – which they send in `z`). `Track.sample` interpolates in that frame, so a partner crossing the edge slides on instead of stopping; followers, the A menu and name tags work across it. Partners on older builds (no `z`) show next door only to the south and east.
-11. **FR/LG's quest-log replay** ("Previously on your quest…" after loading) runs with the overworld callback, unlocked, the player walking: `gQuestLogState` (EWRAM 0x0203ADFA in every revision and language; 2/3 = playback, 1 = the recording during normal play) hides the partners and sends you as hidden while it plays (verified live in Feuerrote/Blattgrüne/FireRed).
+9. **Emotes**: Wave plus a heart, "!", "?" and "GG" – a row in the A menu, original pixel art in a speech bubble (`web/lib/worldart.mjs`). `{ t: 'wave' }` as before (older builds show it), `{ t: 'emote', e }` for the new ones (older builds ignore them). A token bucket on both ends: 4 at once, then one every 2.5 s – a partner's client that sends more gets 5 bubbles and then nothing.
+10. **Rock-paper-scissors** (`shared/rps.mjs`, `web/lib/worldrps.mjs`, `web/views/rps.mjs`): from the A menu (or a name tag), the hand on a partner's tile, or the board's log ("Play against: …", best of 1 or 3) – the board works for every game, Gen 1 to 3DS, since it only needs the run's peer channel. **Commit–reveal**: each side first sends SHA-256 over `souldew-rps|game|round|slot|hand|nonce` (16 random bytes); the hands go out only once both commitments are in; a hand that doesn't match its commitment is refused (the game doesn't count, both screens say so); the slot in the hash makes copying the other's commitment useless; a reveal that arrives before your own commitment is kept back. Time: 10 s to pick (no pick in the first round = no game; later = a loss), 6 s to show your hand once both picked – **not showing it after seeing the other's is a loss**, so leaving can't undo a defeat. A draw is played again (5 rounds at most, then a draw); best of 3 goes to two wins. In a Gen 3 game on the overworld the picker opens in the picture (the game waits while you pick, ≤ 10 s; ◀ ▶, A, B to pass, a controller, the mouse) and the hands pop up over both heads (the losing one fades) – partners on the same map see them too. Otherwise (another generation, Shared World off, a battle or a menu on screen when the challenge came) a small card at the bottom of the app. One game per pair; three challenges, then one every 20 s (the receiver ignores more). The player who asked writes one line into the run's log: "Sam beat Tim at rock-paper-scissors" (best of 3 with the score; "… (Tim gave up)" for a forfeit; draws too). Messages: `{ t: 'rps', op: 'ask' | 'c' | 'v' | 'x', id, to, … }` on the world action, over the relay for partners without a direct link (older builds ignore them – the asker sees "didn't answer").
+11. **Connected maps**: the local map's size (its layout in the ROM) and connections (`gMapHeader.connections` → { direction, offset, map }) place a partner on a neighbouring map in your frame (pokeemerald `Fill*Connection`: south at your height + offset, east at your width, north and west at minus *their* size – which they send in `z`). `Track.sample` interpolates in that frame, so a partner crossing the edge slides on instead of stopping; followers, the A menu and name tags work across it. Partners on older builds (no `z`) show next door only to the south and east.
+12. **FR/LG's quest-log replay** ("Previously on your quest…" after loading) runs with the overworld callback, unlocked, the player walking: `gQuestLogState` (EWRAM 0x0203ADFA in every revision and language; 2/3 = playback, 1 = the recording during normal play) hides the partners and sends you as hidden while it plays (verified live in Feuerrote/Blattgrüne/FireRed).
 
 ### The Game Boy games (Gen 1/2)
 
@@ -622,7 +636,34 @@ of that: **it reads the two matrices the game hands to its 3D engine** – Nitro
 +0x08, camera 4×3 at +0x4C; `nnsys/g3d/glbstate.h`) – and projects a world point exactly as the geometry engine does
 (row vector × camera × projection, then the top screen's viewport). A camera that eases, tilts or zooms is just another
 matrix. `shared/worldds.mjs`, tables in `addresses.json` › `world` (Platinum US, HeartGold/SoulSilver US, from the pret
-xMAPs: `sFieldSystem`, `NNS_G3dGlb`, `gSystem`).
+xMAPs: `sFieldSystem`, `NNS_G3dGlb`, `gSystem`; Diamond/Pearl US – pokediamond has no symbol map – see below). Every DS
+game draws only after the self-check passed (§9 item 7: the G3D magic word, the field's map = the save data's, the
+player's tile = the save data's).
+
+**Diamond / Pearl** (US; Pearl and Diamond have the same addresses – ARM9s of the same size, each address used by the
+same number of literals): `sFieldSystem` 0x021C5A08, `NNS_G3dGlb` 0x021CED18, `gSystem` 0x021C48B8, carried over from
+Platinum by literal-pool fingerprints (the compat audit's `sigport`, checked Platinum → HeartGold first) and confirmed in
+the running Pearl. The struct offsets from pokediamond's headers (`include/field_system.h`, `player_avatar.h`,
+`map_object.h`, `main.h`): its FieldSystem has no `unk_20` before the camera, so from the camera on every field sits 4
+lower than in Platinum – Location 0x1C, map matrix 0x28, PlayerAvatar 0x38, `runningFieldMap` 0x64 (its `mapLoadType` at
+0x6C is what pokediamond's `field_move.c` compares with 2 and 3); PlayerAvatar state 0x18, gender 0x1C, MapObject 0x2C;
+the MapObject and `gSystem` as Platinum's. All checked in the running Pearl US (6 Dec 2026, a save on Route 201 made by
+a ROM-matrix plan): FieldSystem.location *is* the save data's Location (saveData + 0x144C), the matrix 30×30 id 0, the
+task while the X menu is open, `runningFieldMap` 0 and the child program while the party screen is open, the MapObject's
+facing, grid and position while turning and walking (the grid and the save's x/z move on at a step's start). Sprites
+`hero`/`heroine`, `cyclehero`/`cycleheroine`, `swimhero`/`swimheroine` in `data/mmodel/mmodel.narc`; icons
+`poketool/icongra/poke_icon.narc` (the palette table found in ARM9 as for Platinum). The billboard measured on the
+player standing in Route 201 (`world-e2e.mjs --calibrate`): its bottom 5 px below the projected point (error 15 per
+channel there – the grass covers the feet – against 40+ at every other offset, in three directions alike) and 13 units
+toward the camera (the depth buffer at the sprite's upper half). Platinum's 4 / 8 were measured indoors with the
+orthographic camera – outdoors they may well be D/P's; not re-measured here.
+
+**Pearl ↔ Platinum** (one family, `dppt`): tested 6 Dec 2026 in the app (`world-e2e.mjs`, Pearl US and Platinum US,
+each with a battery save on Route 201 made by a ROM-matrix plan – Platinum's first save, "Saving a lot of data…",
+needs more than 900 frames). Both read the same map key (the overworld matrix, 0x8000 | 0) and the same coordinates
+(Pearl at 120,854, Platinum at 113,854 – seven tiles apart in both pictures): each page draws the other (the player sprite from its own ROM) and the
+partner's follower, the self-check passes in both (Pearl 74/0, Platinum 16/0 samples), the switch shows "· 1 here"; A walks up
+to B, the menu opens and B sees the wave. With B gone, A's switch stays, greyed: "Tim is offline."
 
 1. **Read** (per picture through `WATCH`, 9 ranges, ~330 bytes): the matrices; `gSystem` (vblank/frame counters, the
    keys); the `FieldSystem` (heap – its pointers move with every map load, so the overlay reads them from the RAM mirror
@@ -640,8 +681,12 @@ xMAPs: `sFieldSystem`, `NNS_G3dGlb`, `gSystem`).
    frame-counter rule, the late iterations at every tile boundary (map streaming) are off by 2 px for one frame.
 3. **Same map**: a matrix of several maps (the overworld, big caves) has coordinates running across all of them, so its
    id is the key (`0x8000 | id`); a single-map matrix (a house) is keyed by its map header. Partners on the next route
-   are simply there. Families: Diamond/Pearl/Platinum (`dppt`; their map headers 0–558 are the same, Platinum adds
-   559–595 – maps Platinum rebuilt can show a Diamond partner where Platinum has scenery) and HeartGold/SoulSilver.
+   are simply there. Families: Diamond/Pearl/Platinum (`dppt`) and HeartGold/SoulSilver. Checked in the US ROMs
+   (6 Dec 2026): Diamond and Pearl have the same 559 map headers and 245 map matrices; Platinum has the same names for
+   headers 0–558 (it adds 559–592), the same sizes for all 245 of Diamond/Pearl's matrices and the same header in all
+   900 cells of the overworld matrix – it rebuilt 23 of those blocks, where a Diamond/Pearl partner can stand on what
+   Platinum made scenery. A cave whose header Platinum moved to another matrix gets another key: no partner, never a
+   wrong one.
 4. **On the wire**: the Gen 3 message, `x`/`y` the ground plane in world units, plus the height as a 10th element
    (after the ext, or a 0 in its place – older builds never read past the ext).
 5. **Drawing** (`web/lib/worldds.mjs`): a 256×192 canvas over the top screen (`host.screen()`: the upper half, or the left
@@ -694,8 +739,12 @@ xMAPs: `sFieldSystem`, `NNS_G3dGlb`, `gSystem`).
   overworld sprite for (a hack) shows none. Platinum's icons ignore forms.
 - The light is measured off your sprite while you stand still: right after a change (entering a cave) partners keep
   the old light for up to half a second.
-- Diamond/Pearl and other languages: no overlay yet (no verified addresses). The browser player (EmulatorJS, the
-  fallback without the fast player) has no per-picture bytes: no DS overlay there.
+- Other languages: no overlay (no verified addresses) – the switch says so. The browser player (EmulatorJS, the
+  fallback without the fast player) has no per-picture bytes: no DS overlay there – the switch says "Needs the fast
+  player".
+- Diamond/Pearl: verified outdoors on Route 201 only (the saves stand in its tall grass, where a wild Pokémon can
+  interrupt a walk); no depth-cut (`--behind`) run, no bike or surf sheets seen in a partner's game, no house (the
+  orthographic camera).
 - Verified with two players on one Mac (19 Nov 2026, a loaded machine – the games ran at 20–60 % speed): Platinum in
   the Sandgem Pokémon Center 2F (the orthographic camera), HeartGold in New Bark Town (perspective, evening light).
   Clips: `world-e2e.mjs --clip`. The DS recordings' saves hold cloned Pokémon, so live tracking can't read their team:
@@ -709,7 +758,7 @@ xMAPs: `sFieldSystem`, `NNS_G3dGlb`, `gSystem`).
 
 Owner's goal: multiplayer should feel like *playing together*, not just seeing each other. Four things, built on hooks
 any generation's Shared World gets once it has its tables (a partner's position and map, "in a battle", the run's
-catches and deaths) – today the Game Boy games, Gen 3 and Gen 4 (Platinum, HeartGold/SoulSilver) – and, where no picture of the game is needed, for every
+catches and deaths) – today the Game Boy games, Gen 3 and Gen 4 (Diamond, Pearl, Platinum, HeartGold/SoulSilver) – and, where no picture of the game is needed, for every
 game of a SoulLink.
 
 | Part | Where |
@@ -804,7 +853,7 @@ overlay's feed shows them; the ⚔, catches and tombstones are drawn in the game
 ### Feasibility for the other generations
 
 - **Gen 1/2:** done – see [The Game Boy games](#the-game-boy-games-gen-12). (The earlier notes here had Gen 1's `wPlayerMovingDirection` for the sub-step: the step vector in the player's sprite data is what `AdvancePlayerSprite` itself uses, and it is what the overlay reads.)
-- **Gen 4:** done for Platinum and HeartGold/SoulSilver – see "Gen 4 (DS)" above, with the depth buffer hiding partners behind the map. Left: Diamond/Pearl (their `sFieldSystem`, `NNS_G3dGlb` and `gSystem` addresses, verified in a running game – `NNS_G3dGlb` can be found by its first word, `0x17101610`), other languages.
+- **Gen 4:** done for Diamond, Pearl, Platinum and HeartGold/SoulSilver – see "Gen 4 (DS)" above, with the depth buffer hiding partners behind the map. Left: other languages (the same way as D/P: `sigport` for the three static addresses, the self-check guards the rest).
 - **Gen 5 (B/W, B2/W2): dropped for now** (spike on Black 2 US, 19 Nov 2026). The camera part works the Gen 4 way:
   Black 2 also hands its field camera to NitroSystem (`NNS_G3dGlb` at 0x02143A0C, found by its first word; a
   perspective projection), and a marker on a grass tile of Route 19 stayed on its tile while walking with the camera
@@ -824,7 +873,7 @@ overlay's feed shows them; the ⚔, catches and tombstones are drawn in the game
 | More languages (verify RAM per language with pret or community tables) | ½ day per language |
 | ~~Gen 1/2~~ | done (English Red, Blue, Yellow, Gold, Silver, Crystal) |
 | Gen 1/2 in other languages, Polished Crystal | ½ day per game with a ROM to verify |
-| ~~Gen 4~~ (Platinum, HGSS) | done; Diamond/Pearl ½–1 day once a save on the overworld is at hand |
+| ~~Gen 4~~ (Diamond, Pearl, Platinum, HGSS) | done |
 
 ## 10. SoulLink rules and UX
 
@@ -839,6 +888,37 @@ overlay's feed shows them; the ⚔, catches and tombstones are drawn in the game
   - After leaving, normal play resumes from the new save, and the log shows the trade.
   - All texts are in EN/DE/FR/ES/IT. Wording to avoid: the word "faint".
 - **Partner windows** (3.0): the existing partner video stays and becomes movable (separate task).
+
+### 10a. Challenge modes (3.1)
+
+The host switches them on in the wizard's "Challenge modes" step (after Rules, Lives moved there) or later on the
+board's Rules tab; everyone else sees the same list read-only. All of them live in the run document like the other
+rules, so the sync needs nothing new (shared/modes.mjs explains the model in its header):
+
+- **Rules:** `rules.roulette` (`rouletteRespin`: spin again after every badge), `rules.typeLottery` (`typeLotteryEach`: one type for all / each their own),
+  `rules.bossDeath`, `rules.tightCaps`, `rules.bomb` (`bombBlast`: run over / costs `bombLives` lives),
+  `rules.randomLink` (SoulLink only). Signed by the host like every rule (shared/hostrules.mjs).
+- **Draws are the host's:** the host's app draws with a seed of its own and writes `draw:roulette`, `draw:bomb`,
+  `draw:types` and `draw:link:<area>`, signed with the host key (`drawPayload`). The other apps only show them; a
+  draw that is due while the host is offline waits for the host. The same candidates and seed give the same pick on
+  every computer, so a draw can be checked.
+- **Deaths carry their marks:** recording a death stamps it with what it was at that moment – the roulette's pick
+  (`roulette`: the draw's seq), the bomb's carrier (`bomb`), a boss battle (`boss`), a pending random link
+  (`relink`). The verdicts (run over by roulette / boss / bomb, lives spent by the bomb) are derived from those marks,
+  so undoing a death undoes what it set off, and a change synced twice counts once.
+- **Random link** swaps the dead Pokémon's partner: after the host's draw the area's record holds the victim, the
+  victim's area the old partner. The log says who was hit.
+- **Shared moments:** the roulette spin and the type wheel open on every player's board at the same moment (timed by
+  the draw's `at`), "<partner> sees this too"; whoever was away gets "drawn while you were away" once.
+- **Older apps:** a run with any of these modes travels as run pack @6, which 3.0 refuses with "update to 3.1.0".
+  Mid-run the host can only switch a mode on once every player's app has said it knows the modes (`app:<slot>`).
+- **Stream:** six OBS widgets and the alerts follow the same document (docs/STREAMING.md, docs/STREAM_API.md).
+- **End to end** (`scripts/modes-e2e.mjs`): two souldew servers with scratch data folders, a SoulLink with Hardcore
+  Roulette, the Bomb and Random link, both games (Gen 3) in the fast player from one save state, each party filled to six
+  by an encrypted party write – live tracking links six pairs. Checked on both computers: the host's roulette and bomb
+  draws (signed, verified with the host key, a forged one refused), a faint (HP set to 0) answered by the host's Random
+  link draw, the bomb's carrier and the roulette's pick ending the run, the run-over notice and the board with the blame
+  account, "play on" in between. Never commit ROMs, states or the screenshots.
 
 ## 11. Licences and legal
 

@@ -54,7 +54,7 @@ function fakeTrystero() {
         return [Promise.resolve()];
       };
       room.removeStream = (stream) => { room.streams = room.streams.filter((x) => x !== stream); };
-      room.getPeers = () => ({});
+      room.getPeers = () => Object.fromEntries(rooms.filter((o) => o !== room && !o.left && !room.left).map((o) => [o.id, {}]));
       room.leave = () => {
         room.left = true;
         for (const o of rooms) if (o !== room && !o.left) o.onPeerLeave?.(id);
@@ -115,7 +115,7 @@ test('pictures reach the watching partner over the relay, encrypted and not reta
     await until(() => a.status.relay === 'connected' && b.status.relay === 'connected');
     const bytes = jpeg(9000);
     let shots = 0;
-    a.startScreenShare({ system: 'gba', isActive: () => true, getSnapshot: async (o) => (shots++, assert.ok(o.maxW <= 192), new Blob([bytes], { type: 'image/jpeg' })) });
+    a.startScreenShare({ system: 'gba', isActive: () => true, getSnapshot: async (o) => (shots++, assert.ok(o.maxW <= 320), new Blob([bytes], { type: 'image/jpeg' })) });
     const views = [];
     const unwatch = b.watchPartnerScreen((v) => views.push(v));
     const got = await until(() => views.find((v) => v.mode === 'image' && v.blob));

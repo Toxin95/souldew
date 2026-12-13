@@ -94,14 +94,60 @@ items: as before.
 | **Crystal Legacy 1.3.1** (Crystal) | ✅ | ✅ | ✅ | **Fixed:** the hack keeps its RAM 11 bytes further on – before, souldew read no team, no battle and a place stuck on New Bark Town. Now found from the ROM's code (all 7 addresses confirmed in the running game); maps and landmarks are Crystal's (357 maps compared). |
 | **Emerald Kaizo** (Emerald) | ✅ | ✅ | ✅ | Torchic L5, Littleroot Town / Route 101, wild Zigzagoon L2; place names from the ROM. |
 | **Modern Emerald 3.6** (Emerald) | ✅ | ✅ | ✅ | **Fixed (after 2.7.2):** rebuilt from the pret source with 50 more species (an expanded species table, 461), a game-mode menu after the intro and RAM of its own (PokemonModernEmerald3.6.sym: gPlayerParty 0x0201D9CC, gPlayerPartyBackup between it and gEnemyParty 0x0201DE7C, gMain 0x03001574, gSaveBlock1Ptr 0x030036F0, SaveBlock1's flags at +0x1364, SaveBlock2's bag key past +0xAC, 15 PC boxes). The team and the place were found, but battles read the backup as the opponent's party (no opponent), badges and the PC weren't read (the trainer table was found one entry early – a string in front of it – so every leader had the next one's script and no badge flags came out) and Rare Candies weren't offered. Now: gEnemyParty from the code (the pair two arrays apart) or searched in battle, the flags' offset and gSaveBlock1Ptr from GetFlagPointer's literal pool, the bag key from an empty slot, the box count from the box names. Checked in the game: Torchic L5 → "Starter", the wild Zigzagoon L2 (HP as on screen), Poké Balls written into the bag, a **real catch** on Route 101, badges 0 → 1 (Roxanne's flag 0x867 set) → cap 15 → 19, 15 boxes read. The ROM data of 1.5.6, 2.4, 3.0 and 3.3.1 gives the same picture (other addresses, found the same way). Plan: [modern-emerald.json](../scripts/rom-matrix/plans/modern-emerald.json) (it saves the game-mode menu's defaults). |
-| **Light Platinum 1.0** (Ruby) | ✅ | ✅ | ✅ | **Fixed:** 141 species slots hold other Pokémon (Gen 4/5) – souldew showed the Ruby Pokémon of that number (Venipede as Weedle) or nothing. Now read from the ROM's species table; types from the ROM too (only Shaymin differs: its Sky Forme's Grass/Flying). Starter Charmander (also Squirtle/Bulbasaur checked), "Yellow Town", "Central City" (the hack's own region), wild Poochyena L2. No catch: the plan found no way out of Yellow Town. |
-| **Renegade Platinum 1.3.0** (Platinum) | – | ⚠️ | – | Place names from the ROM (126, the hack's own). **Types (2.3.0):** 49 Pokémon with the hack's types, Fairy in the old "???" slot (Clefairy Fairy, Meganium Grass/Fairy, Altaria Dragon/Fairy …) – the board, the battle panel and the type rule use them, with Fairy's matchups. Not played live: its intro differs and the Platinum plan stops in the bedroom. |
+| **Light Platinum 1.0** (Ruby) | ✅ | ✅ | ✅ | **Fixed:** 141 species slots hold other Pokémon (Gen 4/5) – souldew showed the Ruby Pokémon of that number (Venipede as Weedle) or nothing. Now read from the ROM's species table; types from the ROM too (only Shaymin differs: its Sky Forme's Grass/Flying). Starter Charmander (also Squirtle/Bulbasaur checked), "Yellow Town", "Central City" (the hack's own region), wild Poochyena L2. No catch: the plan found no way out of Yellow Town. **Fixed (3.0.3): level caps.** Since the caps went by the badge flags the leaders' scripts set (#70), its first gym showed a cap of 64: the hack keeps Ruby's badge flags (0x807–0x80E) – set by its own leaders, by Ruby's nameless leader entries left in the ROM and once by a rival – and its post-game league sets a run of eight flags of its own (0x1800 …), which was taken for the badges. Now the base game's flags win when each is set by exactly one named leader: 22, 27, 35, 40, 45, 48, 54, 64 (Jessica … Wesley, read from the ROM's trainers), then the main league's champion (Kaori, 77) instead of the post-game one (85). The live matrix (3.0.3) still reads team, held items, place, battle and types; a badge wasn't earned in the plan, so the cap's step from one badge to the next wasn't seen in the game. |
+| **Renegade Platinum 1.3.0** (Platinum) | – | ⚠️ | – | Place names from the ROM (126, the hack's own). **Types (2.3.0):** 49 Pokémon with the hack's types, Fairy in the old "???" slot (Clefairy Fairy, Meganium Grass/Fairy, Altaria Dragon/Fairy …) – the board, the battle panel and the type rule use them, with Fairy's matchups. Not played live: its intro differs. Rechecked in 3.0.3 (three runs): the Platinum plan doesn't reach the bedroom – it stops at the intro's YES/NO prompt on the touch screen, which comes back after every answer tried (YES tapped, A mashed: 10 rounds, screenshots each time). Team, place and battle stay unchecked; a plan from a save (as for Boundless Black 2) is the way to read it live. |
 | **Blaze Black 2 Redux 1.4.1** (Black 2) | ✅ | ✅ | ✅ | **Fixed:** no place sign (its place-name file is padded with empty entries). Now Aspertia City live; 153 names incl. the hack's new "Faraway Island". **Types (2.3.0):** 75 Pokémon with the hack's types (Fairy as type 17). Tepig L5 21/21 (the hack changed its stats), Aspertia City / Aspertia Gate / Route 19, Hugh's Oshawott L5 21 → 15, wild Venonat L5 / Patrat L4 with live HP. The hack's key bearer blocks the way to the Lookout until you talk to her. **Real catch:** Venonat / Patrat → "Route 19", 2 of 2 runs. |
 | **Run & Bun 1.07** (Emerald) | ✅ | ✅ | ⚠️ | **New (2.3.0):** read live although it runs on an expanded engine: species by name (1233 in National Dex order, forms after them), the team searched for in RAM (0x02023A98), the place through SaveBlock1 and the ROM's own map table. Chimchar L5, Littleroot Town / Route 101, the wild (Galarian) Zigzagoon L2 with its HP. Before 2.3.0 it said "not supported". **Fixed (2.3.1, issue #3):** the starter and catches were never filed – Run & Bun keeps the IVs one bit further on, so bit 30 (the retail egg flag) is the top of the Sp. Def IV and about every second Pokémon read as an egg (the starter in the 2.3.0 round, too: "encounters: []"); the egg flag now comes from the header. The play view also gave up searching after ~30 s without a team – long before the starter. Now: Chimchar → "Starter", **real catch:** Zigzagoon L3 (met location Route 101) → "Route 101" (Poké Balls written into the bag, thrown by the game). 10 Pokémon whose names the game shortens to 10 letters (Corviknight → "Corvknight", Crabominable, Fletchinder …) are matched; the species picker offers everything up to #905 (the Sinnoh starters included). The title screen no longer shows "Petalburg City" (an empty SaveBlock1). **Fixed (2.3.1): battles.** The battle panel didn't know who was out: after a switch it kept the lead – its moves, its matchups and its HP, which didn't move while the other Pokémon took the hits (the team's own HP was live all along: measured, the party struct follows every hit) – a trainer's Pokémon was guessed as the first one standing, and a trainer with a single Pokémon (the rival's Mudkip) read as a wild battle. Now gBattleMons is searched for in RAM by the team's PIDs and OT IDs (pokeemerald-expansion's 0x5C-byte BattlePokemon; Run & Bun 0x020233FC, the address its code uses third most often, like gBattleMons in the base game) and says who is out on both sides; wild or trainer comes from the opponent's OT ID (a wild Pokémon carries the player's). Checked in the game: Birch's Zigzagoon (Chimchar 20 → 19), a wild Skitty with a switch to Poochyena (13 → 4 → 0, the panel follows the switch, also in the battle's party menu, which reorders the team), and the rival's Mudkip on Route 103 → trainer, Chimchar 23 → 11 → 0 as on screen. |
 | **Unbound** (FireRed, official UPS patch, result CRC32 4B3D4957) | ✅ | ✅ | ✅ | **Fixed – nothing was read (a player's report: nothing synced; its team was never found).** Complete FireRed Upgrade (CFRU) like Radical Red: its species table starts with "??????" instead of the retail "??????????", so no table was found; its place names are written in mixed case (the retail scan wanted capitals); and it keeps the Pokémon data unencrypted (checksum 0, the four blocks always in the order Growth, Attacks, EVs, Misc), which read as a checksum error – every Pokémon a Bad Egg. FireRed's RAM layout is kept: the team at 0x02024284 (count 0x02024029), gEnemyParty 0x0202402C, gBattleMons 0x02023BE4 with FireRed's 0x58-byte battlers, gMapHeader and gSaveBlock1Ptr where FireRed has them. Now: species by the game's names (1293, its forms under their species, "Unown B" … as Unown), held items by the game's item table (729 entries, some named through a pointer – "Wishing Piece"), moves in the app's numbering (CFRU sorts the moves after #354 its own way). Checked with a save (a Lv 100 team of six): the team with its items (Life Orb, Assault Vest, Leftovers …) and moves as on the summary screen, already-caught Pokémon filed by their met location under the game's place names; the place sign in the Battle Frontier, the Battle Tower and Icy Hole (as the game's own pop-up); a wild Golbat L47 in Icy Hole (137 → 0 as on screen, Life Orb's recoil on Infernape 293 → 264 read after the battle); a Battle Tower trainer (Black Belt) – trainer from the opponents' ID, Alolan Rattata as Rattata, 201 → 0, Infernape 293 → 202 → 173, a U-turn switch to Tyranitar (index 1, the panel follows) and the next opponent (Snubbull 290/290). The matrix plan starts from a save next to the patch (any save standing where wild Pokémon appear): ✅ party, place (Icy Hole) and a wild battle (Jynx L49, Hariyama L48). Its optional level cap isn't read (see below). Plan: [unbound.json](../scripts/rom-matrix/plans/unbound.json). Also from a new game (3DS branch, with this code): the warehouse crate's starter – Gible L10 33/33 live the moment it is chosen – and the grunt's double battle → "Trainer", Inkay L7. |
 | **Radical Red 4.1** (FireRed, pre-patched ROM CRC32 FBA55DD8) | ✅ | ✅ | ✅ | **Fixed – as Unbound** (CFRU, the same RAM and data layout). Its species table starts with a single "?" (1375 species up to Gen 9), and it keeps a copy of FireRed's table with the names in mixed case – that one was taken, so it read as plain FireRed's 411. The longest table wins now. A pre-patched ROM is recognised as Radical Red (library, play view, new run) – it stood in for FireRed before. Checked from a new game (the matrix plan): "play without custom options", Mom's question about starters from another region (No), Charmander L5 holding an Oran Berry → "Starter", the rival's Squirtle L5 → trainer (20 → 10 as on screen, Charmander's HP live), Pallet Town, Route 1, a wild Pokémon (Seedot, Zigzagoon or Pidgey, L2–4; Galarian Zigzagoon L3 15 → 9 as on screen, Charmander 20 → 17), then run. The game gives no Poké Balls this early and its bag isn't FireRed's, so there's no catch in the plan. Plan: [radical-red.json](../scripts/rom-matrix/plans/radical-red.json). |
 | **Too Many Types 1.6** (Emerald) | ✅ | ✅ | ✅ | **Checked (2.3.1, issue #3)** with the v1.6 BPS (source Emerald 1F1C08FB, result E91FEF2D – byte for byte the pre-patched ROM from the hack's site, which the library now recognises by that CRC32). pokeemerald-expansion like Run & Bun: species by name (1235, National Dex order), the team searched for in RAM (0x02023644), the place through SaveBlock1 (pointer 0x03005D9C). Starts in the bedroom: Fennekin from Birch's bag → "Starter", Littleroot Town / Route 101 / Route 103, the wild Poochyena L2 13 → 6 → 0 as on screen. **Fixed:** its battlers are 0x60 bytes, not Run & Bun's 0x5C – gBattleMons (0x020230F8) wasn't found, so the panel didn't know who was out; the size is now found with it. Checked: a switch to Poochyena (index 1, 16/16), May's Popplio L5 on Route 103 → trainer (20 → 11 as on screen, Fennekin 10/19). **Real catch:** Poochyena L3 → "Route 101" (Poké Balls written into the bag; TMT1 keeps the bag's key at the base game's 0xAC). **Types:** its own (57 besides "???", e.g. Fennekin is Fire + type 36) – shown as none, see below. The matrix plan plays the same route on its own (starter, the wild Poochyena, Route 101 and the catch, all ✅ with the BPS-patched ROM; the pre-patched one is the same file). It answers the battle menu with A only: in these hacks B (and START) jump to RUN, a second B flees, and an A while a text prints starts the text again. Plan: [too-many-types.json](../scripts/rom-matrix/plans/too-many-types.json). |
 | **Too Many Types 2 1.5.2** (Emerald) | ✅ | ✅ | ✅ | **Checked (2.3.1, issue #3)** with a pre-patched v1.5.2 ROM (D25FBCCC) and an older BPS patch ("1.1.1 mirror", result 69ECC373 – identified from its checksums, the library links it to the hack). **Fixed – it read as plain Emerald before:** a newer pokeemerald-expansion keeps the species names inside gSpeciesInfo (0x104 bytes per species, 1543 of them incl. its own Ligmiblin, Regisus …), so no species table was found; its team has no count byte in front and gEnemyParty sits before gPlayerParty (0x02032A3C / 0x02032C94, now named by the code: the pair 600 bytes apart it uses most); gMain moved to 0x03004084 (the battle flag at +0x439, found next to that literal in the code); the species field carries the Tera type in its top bits (Chimchar reads 0x5986). Now: Lilycove City (where the story starts), Chimchar L5 from Mom's package → "Starter", the rival's Froakie L5 at the west exit → trainer (19 → 11, Chimchar 17/20 as on screen), Route 121, a wild Sewaddle → wild, a switch (index 1). **Real catch:** Sewaddle L2 → "Route 121". The matrix plan plays this on its own – ✅ for party, place, battle and catch with v1.5.2 and with the 1.1.1 patch applied by souldew's patcher (Chimchar, the rival's Froakie, a catch on Route 121). The species picker offers everything up to #1024 plus the hack's own Pokémon (TMT1: up to #905). Plan: [too-many-types-2.json](../scripts/rom-matrix/plans/too-many-types-2.json). |
+
+#### Boundless Black 2 – checked with the real game (3.0.3)
+
+**Checked with the real v1.0.8**, from a new game to Route 19. Boundless Black 2 (magickappy, released 28 November
+2026: a Black 2 hack with all 1,025 Pokémon, Megas, regional forms and Johto) changed its header's game code to `IMWE` –
+before 3.0.3 souldew took it for an unknown Gen 4 game and read nothing. It now has a hack profile
+([shared/hackprofiles.mjs](../shared/hackprofiles.mjs), `verified: true`, with what is still `unchecked`). The ROM:
+`boundless-black-2-v1.0.8.xdelta` from the `download/` folder of the hack's repository, github.com/magickappy/boundless-black-2
+– not a GitHub release – applied with xdelta3 to Black 2 (USA, Europe), CRC32 `D4427FD1`; the result
+`Boundless Black 2 v1.0.8.nds`, game code `IMWE`, SHA-256 `dccaf33cf2cc2585b2a0d097adc0a919725f3e3d8682f2622fe48d2c2b7ab711`.
+
+| Part | What souldew does | Seen in the real game |
+|---|---|---|
+| Recognition | the code `IMWE` → the catalog hack `boundless-black-2`, its game Black 2, Gen 5 – whatever the file is called | ✅ library and matrix: `black2_us~IMWE`, Boundless Black 2 |
+| ROM data | species, items, places and types from the ROM | ✅ all 1,025 Pokémon named (1,086 slots), 1,179 items, 326 place names, types of 1,058 Pokémon with Fairy and the chart (`SOULDEW_TEST_ROMS`) |
+| Team | Black 2's memory layout, found through the party search | ✅ Tepig L5 21/21 the moment it is chosen, its moves, met in Aspertia City → "Starter"; HP live in battle |
+| Species | 1–649 by number; past 649 by the names in the ROM's species text, never by number | ✅ wild Skwovet (#819), Pawmi (#921) and Fletchling (#661), Skwovet, Pawmi and Fletchling caught |
+| Forms | the form number at +0x40, its types from the ROM's form entries | ✅ Galarian Zigzagoon and Paldean Wooper read as form 1 (Wooper caught, Poison/Ground from the ROM). Shown with the species' name and picture – souldew has no regional-form names or sprites for a Gen 5 game |
+| Items | held items by the names in the ROM's item text (1,179) | ✅ a Poké Ball given to Tepig in the game → "Poké Ball". ❓ an item the hack numbers differently from Black 2 |
+| Abilities | +0x15, the high byte at +0x43 when "B2A" + 1 stands at +0x44; shown up to 298 | ✅ Blaze (Tepig), Cheek Pouch (Skwovet), Water Absorb (Paldean Wooper). ❓ one past 255 |
+| Place | Black 2's zone headers and place names from the ROM | ✅ Aspertia City, Aspertia Gate, Route 19 (also on the save screen). ❓ Johto (a zone with bits 0–1 of +0x1B set has no place rather than a wrong one – measured on Black 2 / Blaze Black 2 Redux only) |
+| Battles | Black 2's battle reading | ✅ the rival's Oshawott L5 20/20 → trainer; wild Skwovet, Patrat, Pawmi, Galarian Zigzagoon and Paldean Wooper with their HP. **Fixed:** Bianca's catching demo (her Lillipup against a wild Purrloin) read as a trainer battle with Bianca's Lillipup as the opponent – the hack keeps an untouched copy of the player's party in the heap during the demo, which kept souldew from recognising it ([parse.mjs](../shared/live/parse.mjs) battleDS; test in [gen5live.test.mjs](../test/gen5live.test.mjs)) |
+| Catches | filed by the met location | ✅ Skwovet L2, Patrat L3 and Paldean Wooper L3 → "Route 19" (Poké Balls thrown in the game; it gives ten before Route 19) |
+| Level caps | the hack's own, from its documentation (15 before Cheren … 58 before Marlon, 74 for the Champion), checked against its leaders' aces in the ROM | ✅ 15 with no badge. ❓ the caps after a badge (badges past 0 weren't reached) |
+| PC | boxes 1–24 as catches only (`box`): boxes 25–40 live in the hack's own save part, so a Pokémon missing from 1–24 isn't reported as gone | ❓ not reached (two Pokémon in the team) |
+| Off | cheats, gifts and the Poké Ball count (renumbered items), link trades and battles, Play together, raids; souldew's randomizer | ✅ the New-run assistant: "Pokémon Boundless Black 2 can't be randomized – souldew's randomizer only knows the original games' data. You can still play the Nuzlocke without it." (and "… play a regular SoulLink.") |
+
+Not checked yet (the profile's `unchecked`): the PC boxes, places in Johto, Mega Evolution in battle, a faint, badges
+past 0, an item numbered differently from Black 2 and an ability past 255.
+
+**How it was played.** [boundless-black-2.json](../scripts/rom-matrix/plans/boundless-black-2.json) plays a new game:
+A through the intro (the name "AAAAAAA"), the Challenge Mode key dialog on the ground floor (the house exit is
+retried), Hugh, the school, the Pokémon Center, the Lookout and Bianca – the starter, the rival battle, then out of the
+Aspertia Gate's north side to Route 19, Bianca's demo, the tall grass east of the path, a wild Pokémon and a catch. The
+hack moved the player's position in RAM (x/y at `0x022A93C6`/`0x022A93CE`, the zone +`0x46F80` from the pointer at
+`0x02000024`; in the gate x/y often read 0). [boundless-black-2-save.json](../scripts/rom-matrix/plans/boundless-black-2-save.json)
+starts from a save standing in tall grass (`--plan` with `--saves`): checked with a save on Route 19 – the team, the
+place, a wild Skwovet, then run (a tap on RUN).
+
+```sh
+SOULDEW_TEST_ROMS=<folder with the patched .nds> node --test test/boundless.test.mjs
+node scripts/rom-matrix.mjs <that folder> --live --only "Boundless"
+node scripts/rom-matrix.mjs <that folder> --live --only "Boundless" --plan scripts/rom-matrix/plans/boundless-black-2-save.json --saves <folder with boundless-black-2.sav>
+```
+
+Never commit the ROM, the patched ROM or a save.
 
 ### Nintendo 3DS
 
@@ -120,6 +166,7 @@ and Ultra Sun**, in the development app and in the packaged app (`electron-build
 | **Omega Ruby battle panel** | ✅ wild Poochyena L3 with HP as on screen; gone after the battle |
 | **Omega Ruby place sign** (the zone in memory → the ROM's zone table → the place) | ✅ Littleroot Town ("Wurzelheim") → Route 101 |
 | **Omega Ruby 1.0: the party object** (3.0.1, tickets #37/#82 – a team not found or a catch not shown) | ✅ a new game to Torchic: the team lives in one object – six slots, then `06 00 00 00` and the count – at 0x08CF727C; a second Pokémon written there shows in the game's party menu. Over the heap exactly one such object, with a cold start + Continue and after a loaded state alike (reads follow the game after a state load). souldew's search for it (gen67.mjs locateCtrParty) in the real player page: found in 6.3 s over 237 windows in the game; at the title screen none (the save's team is loaded, the object not set up yet) |
+| **Who is out in a battle** (3.0.2, ticket #90 – the battle helper showed the wrong Pokémon and never followed a switch) | ✅ Y 1.0, Shauna's battle with Pikachu L7 and Bunnelby L4 written into the team before it (host WRITE: the slots and the count in the party's slot list, 0x74 before the first slot – the one a battle takes; Omega Ruby keeps it there too): the lead, a switch to Pikachu, to Bunnelby, back to Fennekin, Bunnelby knocked out (a guess – the first one standing – until the next is picked), Pikachu sent → the right party slot each time, read by readGen67Battle from the live memory. ✅ Omega Ruby (Rev 2), a wild Wurmple on Route 101 the same way: Pikachu sent in on the first turn (it shares the lead's turn 0 – told apart because the change was seen; a reader started later shows the lead as a guess), Bunnelby, back to Torchic – each followed ~45 frames after the tap, before the HP bar moved. ⚠️ Sun/Moon/Ultra Sun/Ultra Moon not checked: there souldew follows whoever takes a hit and lets you tap the one that is out |
 | Zone tables of all four ROMs (X/Y: last file of `a/0/1/2`, ORAS: second-to-last of `a/0/1/3`, Sun/Moon/USUM: `a/0/7/7` file 0, LZ11) | ✅ every zone has a named place |
 | **Ultra Sun live:** team | ✅ Rowlet ♂ L5 23/23 the moment Kukui hands it over |
 | **Ultra Sun battle panel** | ✅ wild Yungoos ("Mangunior") L3 16/16 → HP as on screen, "wild"; Hau's Popplio L5 → "Trainer", Water vs Rowlet ×½; gone after both. **Fixed:** Gen 7 keeps the opponents after the player's 12 battlers (block 12+, 24 read now – the panel stayed empty), and the Stream Tool's trainer byte reads 1 in wild battles too on 1.0 – the battle type byte 0x33FC1F44 (found by souldew: 1 from the trainer's cutscene on, 0 for wild, also right after a trainer battle) |
@@ -293,11 +340,48 @@ them. The tests do the same with made-up ROM tables for every reader (test/locat
 
 **Not checked in a running game (no ROMs at hand):** the German, French, Italian, Spanish and Japanese Game Boy games
 (their map tables are found by structure – in the English ROMs exactly where pret's symbols put them; German Yellow
-"POKEMON YELAPSD" and Japanese Green have no memory-table entry at all), German Ruby/Sapphire/Emerald/FireRed/LeafGreen
+"POKEMON YELAPSD" is read with the US Yellow's addresses where its code confirms them – #101, checked against the US
+Yellow's code only; Japanese Green has no memory-table entry at all), German Ruby/Sapphire/Emerald/FireRed/LeafGreen
 in this round (the check against the ROM's maps is new), every non-English DS game (German HeartGold, Platinum,
 Black/White, Black 2/White 2 …: whether their main pointer and the module params pointer lead where the English ones
 do – if not, the copy is searched for, and Gen 4 waits for the party reader), Yellow, Gold, Blue, Diamond, HeartGold,
 SoulSilver, the 3DS games after an update other than the ones in the memory table.
+
+### Confidence and the self-check (3.3)
+
+What this document shows as played feeds `shared/data/verified.json` (generated by `node scripts/build-verified.mjs`
+from the matrix above and the live checks it names; a test fails when the two differ). The library and the play view
+call those features **"Checked in this game"** – only for the very cart that was played (the German FireRed counts, the
+French one, read with the same table, doesn't) – and everything else souldew reads **"Recognised, not checked yet"**.
+A randomized original counts like the original (souldew's randomizer keeps the memory layout), a ROM hack only by its
+own row.
+
+Every reading also checks itself while the game runs (`shared/live/selfcheck.mjs`): Game Boy teams have every stored
+stat recalculated from the species' base stats (the ROM's own), DVs and stat experience; from Gen 3 on every slot passes
+its checksum; the place must be one of the ROM's own map headers; a battle's numbers must be ones a Pokémon can have.
+A read that fails is not taken; after six in a row that the checks can tell apart as a misread (stats no Pokémon has),
+or three minutes on end of reads that hold no team, the play view says "Not sure – please enter it by hand" (the
+reason goes into the diagnostics) instead of counting anything wrong. Cost: a few microseconds per poll (measured in
+`test/selfcheck.test.mjs`: +2 µs for a Gen 1 team of six, the poll runs every 700 ms).
+
+Game Boy carts of other languages: the German Red is "POKEMON RED" like the English one, so the cart's region byte,
+global checksum and – for a catalog ROM – its language decide. A Japanese cart (region 0, a code ending in J) is never
+read with an English entry; a German, French, Italian or Spanish one (or a Gen 1 cart whose checksum isn't the English
+one's) only with the addresses its own code confirms (`shared/live/romwram.mjs` gbConfirm: the anchors named at one
+shift, then every address by the code or by the struct layout) – no cheats there. **Not checked in a running game:** no
+Game Boy cart of another language was at hand – the path is covered by unit tests with made-up ROMs and headers.
+
+Gen 7 (Sun/Moon, Ultra Sun/Ultra Moon): the heap search for the party now runs there too (by the party object's
+pointers, as Sun 1.0 and Ultra Moon 1.0 keep it, or Gen 6's tail), so an update whose party address isn't in the memory
+table (1.2) is found. **Not checked in a real game** – only with memory images built from the struct format
+(`test/gen67.test.mjs`).
+
+**Live, with the self-check (3.3, `node scripts/rom-matrix.mjs --live`, the play view's SelfCheck over every read a
+plan makes):** Red, Blue, Crystal (Game Boy – the stat check on every read), FireRed (English) and Feuerrote (German FireRed),
+Platinum (1,038 reads through Barry's battle, a wild Starly and its catch) – all checks passed as before; not one read failed the stat check (Red 229, Blue 169, Crystal 555 reads,
+through the starter, a level-up and a catch), no feature turned "unsure". Reads that only say "not a team right now"
+do happen and are normal: Red counts the new Pokémon before its nickname screen and writes its data after it, so the
+whole naming screen reads that way (16 of the first 33 reads) – such reads count only after three minutes on end.
 
 ## What the checks found and what changed
 
@@ -394,6 +478,27 @@ German FireRed/LeafGreen (2.3.1, issue #16) – the memory table was right, two 
   Marmoria" for a German app. It now takes the table with the most different names, a name may have a lower-case
   letter ("DIGDAs HÖHLE"), and "POKéMON-HAUS" is shown as "Pokémon-Haus".
 
+### Challenge modes: the boss games (3.1)
+
+Boss sudden death is offered only where souldew knows for sure that a battle is a boss's – the gym leaders, the
+Elite Four and the champion. Two halves have to be known: the running battle's trainer (shared/live/raidhp.mjs, the
+reader the raids use) and which trainers are bosses (shared/live/bosses.mjs):
+
+| Game | Who is a boss | Checked against |
+|---|---|---|
+| Red, Blue (US) | trainer classes 33–40, 43 (champion), 44, 46, 47; Giovanni (29) only as his third party | pokered constants and the ROM's TrainerDataPointers (first parties: Brock's Geodude 12, Onix 14 …) |
+| Crystal (US) | classes 1–8, 17–19, 21, 26, 35, 46, 64 (leaders), 11, 13–15 (Elite Four), 16 (champion) | the ROM's class names (LEADER / ELITE FOUR / CHAMPION) |
+| FireRed, LeafGreen (US) | class LEADER 84, ELITE FOUR 87, CHAMPION 90, read from the ROM's trainer table | the class names in both ROMs – the Hoenn classes left in the ROM belong to no battle |
+| Emerald (US) | class ELITE FOUR 31, LEADER 32, CHAMPION 38, from the ROM's trainer table | the class names in the ROM |
+
+The Gen 3 games read the classes from the ROM, so a randomized ROM works too (a randomizer keeps the classes). Every
+other game, other languages and ROM hacks don't offer the mode ("Not available for this game"): their trainers
+aren't known for sure.
+
+The **type lottery** draws from the types of the wild Pokémon a player can catch early – the encounter tables of the
+areas before the first boss, grass and caves – and falls back to every type in the game's wild encounters when
+souldew can't tell which areas come early.
+
 ## Known gaps
 
 - Catching demos (2.8.1): told by the battle type in Gen 1–3 (pret decomps) and, in the DS games, by the demo's two
@@ -424,7 +529,12 @@ German FireRed/LeafGreen (2.3.1, issue #16) – the memory table was right, two 
 - Too Many Types 1/2: only the start of each game was played (to the first catch); double battles weren't met. Their
   moves' types aren't read (pokeemerald-expansion packs gBattleMoves differently): the battle helper shows matchups by
   the Pokémon's types only, not per move.
-- Unbound / Radical Red / Light Platinum / Blaze Black 2 Redux / Run & Bun / Too Many Types: no level cap (see above).
+- Unbound / Radical Red / Blaze Black 2 Redux / Run & Bun / Too Many Types: no level cap (see above).
+- **Sacred Gold / Storm Silver and other HeartGold/SoulSilver hacks** (not tested – no patch at hand, 3.0.3): no level
+  cap. HeartGold/SoulSilver's caps are curated lists (shared/routes.mjs), not read from the ROM; until 3.0.3 every
+  patched HGSS run got Definitive HeartGold's list, and an already-patched ROM linked to a hack got vanilla HGSS's. Now
+  only the unmodified game (vanilla list) and Definitive HG (by its catalog id or patch name: its own list) have caps;
+  any other hack on them shows none (routes.mjs hgssCaps; test/tracking.test.mjs). The route list (HGSS's map) stays.
   Unbound's optional hard cap isn't read. The Rare Candy cheat is off in the CFRU hacks (the bag isn't FireRed's).
   Unbound: no wild battle and no real catch in this round – the save at hand stands in the Battle Tower; the catch was
   checked by a Pokémon joining the team in RAM.
@@ -441,8 +551,10 @@ German FireRed/LeafGreen (2.3.1, issue #16) – the memory table was right, two 
   behind 14–24 boxes, every slot a valid Pokémon) – Modern Emerald and Run & Bun 1.07 (gPokemonStoragePtr 0x03005DA4,
   14 boxes, measured in the game; it renumbers its items, which kept its PC unread before). Complete FireRed Upgrade
   (Unbound, Radical Red) packs its PC: there a catch sent to the PC (a full team) is filed once it joins the team.
-- German Ruby/Sapphire: no badges are read (their RAM sits elsewhere than in the English games and no German ROM was at
-  hand to check), so no level cap either.
+- German Ruby/Sapphire (3.3): badges are read – their team sits 0x10 further on, but their save blocks where the English
+  games keep them (the German ROMs' code names gSaveBlock1 0x02025734 and gSaveBlock2 0x02024EA4 as often as the English
+  one's; checked with synthetic RAM and against the ROMs, not yet with badges earned in a running game). The hard level
+  cap still holds nothing there (never tried in those games).
 - The ROM's data is worked out in a background thread the first time a game is opened (a few seconds for a big ROM);
   a damaged file or a scan over 3 minutes counts as "not known" until the file changes.
 - Level caps: Game Boy hacks (Crystal Legacy) get none (the Game Boy trainer data isn't read yet). A ROM's caps need its

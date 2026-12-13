@@ -13,6 +13,8 @@
 // has) goes to the one player who had caught a Pokémon there – as the board's death dialog only asks when several
 // had –; when that can't be told either it costs no player's own life (it still costs a shared one): charging the
 // host for it would end their part of the run for someone else's loss.
+// A death may cost more than one (`cost` on a deathsIn entry): the Bomb challenge mode's explosion with "costs lives"
+// (shared/modes.mjs withBombCosts).
 
 export const LIVES_DEFAULT = 20;
 export const LIVES_MIN = 1;
@@ -69,7 +71,7 @@ export function livesLeft(rules, slots, deaths) {
   for (const d of deaths || []) {
     const p = pools[poolOf(rule, d.slot, slots)];
     if (!p) continue; // (who fell can't be told: no player's own life)
-    p.used++;
+    p.used += Number.isInteger(d.cost) && d.cost > 0 ? d.cost : 1; // (`cost`: the bomb's explosion – shared/modes.mjs withBombCosts)
     p.lastAt = Math.max(p.lastAt, d.at || 0);
   }
   for (const p of Object.values(pools)) {

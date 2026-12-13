@@ -4,7 +4,9 @@
 // Each player's live tracking reads their own ROM (shared/live/parse.mjs findEntry by its own game code / title ID),
 // and both titles of every pair below have their own entry in shared/data/addresses.json.
 // Third versions (Yellow, Crystal, Emerald, Platinum) are not pairs: their maps, events and scripts differ.
-// Randomized or patched runs still need byte-identical ROMs (shared/restart.mjs needsIdenticalRom).
+// A randomized run takes the other title too: that player's game is their own edition with the host's randomizer
+// settings and their seat's seed – a world of their own (shared/restart.mjs pairRandoOk; linkroms.mjs rebuilds such a
+// seat from a copy of that edition). Patched runs and ROM hacks still need byte-identical ROMs (isHackRun).
 
 /** Catalog ids (main games, no language variants) of the titles that may share one plain SoulLink. */
 export const PAIR_TITLES = Object.freeze([

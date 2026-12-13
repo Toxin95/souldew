@@ -1,0 +1,43 @@
+diff --git a/src/platform/libretro/libretro.c b/src/platform/libretro/libretro.c
+index 12e7913..a9b8a48 100644
+--- a/src/platform/libretro/libretro.c
++++ b/src/platform/libretro/libretro.c
+@@ -246,6 +246,22 @@ static void _updateGbPal(void) {
+ }
+ #endif
+ 
++/* souldew: the game clock setting – the cartridge clock runs at the computer's time plus this many seconds
++ * ("mgba_souldew_clock", 0 or unset: the computer's time). A save state carries its own clock setting, so it is put back
++ * after every state that loads (retro_unserialize). */
++static void _souldewClock(void) {
++	struct retro_variable var = { .key = "mgba_souldew_clock", .value = 0 };
++	long long seconds = 0;
++	if (environCallback(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
++		seconds = strtoll(var.value, NULL, 10);
++	}
++	if (seconds < -400LL * 86400 || seconds > 400LL * 86400) {
++		seconds = 0;
++	}
++	core->rtc.override = seconds ? RTC_WALLCLOCK_OFFSET : RTC_NO_OVERRIDE;
++	core->rtc.value = seconds * 1000LL;
++}
++
+ static void _reloadSettings(void) {
+ 	struct mCoreOptions opts = {
+ 		.useBios = true,
+@@ -926,6 +942,7 @@ bool retro_load_game(const struct retro_game_info* game) {
+ 
+ 	_reloadSettings();
+ 	core->loadROM(core, rom);
++	_souldewClock();
+ 	deferredSetup = true;
+ 
+ 	const char* sysDir = 0;
+@@ -1042,6 +1059,7 @@ bool retro_unserialize(const void* data, size_t size) {
+ 	struct VFile* vfm = VFileFromConstMemory(data, size);
+ 	bool success = mCoreLoadStateNamed(core, vfm, SAVESTATE_RTC);
+ 	vfm->close(vfm);
++	_souldewClock(); /* (souldew: the state's clock setting never replaces the game's) */
+ 	return success;
+ }
+ 

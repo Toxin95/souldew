@@ -232,7 +232,8 @@ export async function installUpr() {
 /**
  * What the new-run wizard needs to know about a Gen 1–5 game (POST /api/rom/inspect): UPR ZX's `info`, with a trial
  * run of the recommended preset (`gen`: the game's generation, for that preset's values) – the whole randomization in
- * memory, nothing written (SoulLinkBridge info). A game UPR can't load → { unsupported: true, reason: 'unreadable' };
+ * memory, nothing written (SoulLinkBridge info). A game UPR can't load → { unsupported: true, reason: 'unreadable' } (a
+ * check that ran out of time or memory: 'timeout' / 'memory' – it may work the next time);
  * one it loads but can't randomize (a ROM hack or release whose data isn't where UPR expects it) → reason 'randoCrash'
  * with `what`, the exception's class: the page says so before a run is built, instead of a failed build. Java or the
  * randomizer missing → `missingTool`. Never the bridge's own output (#43). `run`: runBridge (tests pass a stand-in).
@@ -255,7 +256,11 @@ export async function inspectRom(path, { gen = null, run = runBridge, dir = CACH
   } catch (e) {
     const missingTool = missingToolNow();
     if (!missingTool) console.warn('[inspect]', e.message);
-    return { unsupported: true, reason: missingTool ? null : 'unreadable', missingTool };
+    // what stopped the check, so the page can say what helps (#78): it took too long ('timeout' – a slow or busy
+    // computer: trying again may work), the randomizer ran out of memory ('memory'), or UPR couldn't load this copy of
+    // the game at all ('unreadable' – a release or language it doesn't know, a modified or damaged file)
+    const reason = missingTool ? null : e.code === 'timeout' ? 'timeout' : e.code === 'memory' ? 'memory' : 'unreadable';
+    return { unsupported: true, reason, missingTool };
   } finally {
     try {
       rmSync(props, { force: true });

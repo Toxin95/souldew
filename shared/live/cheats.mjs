@@ -12,6 +12,7 @@
 import { GAMES, gameOfEntry, locateMoney, camIdle } from '../linkbattle.mjs';
 import { worldTable, readCamera } from '../world.mjs';
 import { cheatGroups } from '../rules.mjs';
+import { hackOff } from '../hackprofiles.mjs';
 
 export { CHEAT_GROUPS } from '../rules.mjs';
 
@@ -50,7 +51,8 @@ export const MAX_REVIVE = { 1: 0x36, 2: 0x28, 3: 25, 4: 29, 5: 29, 6: 29, 7: 29 
  * allow or not (shared/rules.mjs cheatSet). Rare Candies (99: enough for any level cap) and Max Repels (ten: 2500
  * steps) came first and are offered wherever souldew knows the bag; every other cheat (`checked`) only in the games
  * where it was checked in the running game (checkedLive) – elsewhere it is left out rather than written untried.
- * `money`: the money, added or set to the most the game holds (moneyCheat).
+ * `money`: the money, added or set to the most the game holds (moneyCheat); `bp`: the Battle Points the same way (bpCheat
+ * – the 3DS games that show them on the trainer card).
  */
 export const CHEATS = {
   rareCandy: { items: RARE_CANDY, pocket: null, count: 99, key: 'rare-candy', en: 'Rare Candy', group: 'rareCandy' },
@@ -62,6 +64,7 @@ export const CHEATS = {
   revive: { items: REVIVE, pocket: null, count: 10, key: 'revive', en: 'Revive', group: 'healing', checked: true },
   maxRevive: { items: MAX_REVIVE, pocket: null, count: 10, key: 'max-revive', en: 'Max Revive', group: 'healing', checked: true },
   money: { money: true, group: 'money', checked: true },
+  bp: { bp: true, group: 'bp', checked: true },
 };
 
 /** Does a run with these rules (shared/rules.mjs cheats, cheatSet) allow this cheat? */
@@ -70,9 +73,16 @@ export const cheatAllowed = (rules, id) => !!CHEATS[id] && cheatGroups(rules).in
 /** How many of an item one use adds – the play screen's choice. */
 export const CHEAT_AMOUNTS = [1, 10, 99];
 
-/** The money cheat's steps (₽ added) – and 'max', the most any of these games holds. */
+/** The money cheat's steps (₽ added) – and 'max', the most the game holds (moneyMax). */
 export const MONEY_STEPS = [1000, 10000, 100000, 'max'];
+/** The most money the Game Boy, GBA and DS games hold – the 3DS games hold ₽9,999,999 (MONEY_MAX_3DS). */
 export const MONEY_MAX = 999999;
+export const MONEY_MAX_3DS = 9999999;
+/** The most money this game holds (₽999,999 up to the DS, ₽9,999,999 on the 3DS – the trainer card shows seven digits). */
+export const moneyMax = (entry) => (entry?.gen >= 6 ? MONEY_MAX_3DS : MONEY_MAX);
+/** The Battle Points cheat's steps – and 'max', the most the games hold (9,999 – the trainer card's four digits). */
+export const BP_STEPS = [100, 1000, 'max'];
+export const BP_MAX = 9999;
 
 // Gen 1/2: a count byte, then (id, quantity) pairs closed by 0xFF. Bag 20 slots, 99 per slot (pokered
 // constants/menu_constants.asm BAG_ITEM_CAPACITY, pokecrystal constants/item_data_constants.asm MAX_ITEMS / MAX_ITEM_STACK).
@@ -125,11 +135,23 @@ const DS = {
 const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 const MED67 = new Set([...range(17, 54), 65, 66, 67, 134, 504, ...range(565, 571), 591, 645, 708, 709, 852]); // PKHeX ItemStorage6XY/6AO/7SM Medicine
 const TM67 = new Set([...range(328, 425), 618, 619, 620, ...range(690, 694), 737]); // TMs, HMs (ORAS: 425, 737)
+// The money and the Battle Points: the save data's Misc block, which the game keeps in the same heap block as the bag – a
+// fixed distance after it (`misc`: { off from the bag, money: its offset in the block, bp: [offset, bytes] }; PKHeX
+// Misc6XY / Misc6AO / Misc7 – money at +8 / +8 / +4, BP at +0x3C (u16) / +0x30 (u16) / +0x11C (u32)). Found and checked
+// live in souldew's 3DS host (US cartridges, version 1.0): Y (Misc 0x08C6A694), Omega Ruby (0x08C6DDC8), Sun
+// (0x330D8FBC), Ultra Moon (0x3301520C): a value written there lands at the same place of the Misc block in the game's
+// save (`main` +0x4200 / +0x4200 / +0x4000 / +0x4400 – in Sun the whole block matched byte for byte), shows on the
+// trainer card (Y: money; Omega Ruby, Sun: money and BP – up to ₽9,999,999 and 9,999 BP) and is back at the same address
+// after an in-game save, a cold boot and Continue (Ultra Moon: saved and loaded back – its trainer card comes later in
+// the story than the test game reached). Only in the game without an update, and from the bag at that version's
+// address (`at`): an update (X/Y 1.5, ORAS 1.4 – Multi-PokemonFramework's money addresses agree, but never checked; Sun/
+// Moon 1.2) or a bag found by the search gets neither. X/Y show no Battle Points before the Battle Maison (after the
+// story): not offered there.
 const CTR = {
-  xy: { gen: 6, maxId: 717, size: 0xb88, pockets: { items: [0x000, 400], key: [0x640, 96], tm: [0x7c0, 106], medicine: [0x968, 64], berries: [0xa68, 72] } },
-  oras: { gen: 6, maxId: 775, size: 0xb90, pockets: { items: [0x000, 400], key: [0x640, 96], tm: [0x7c0, 108], medicine: [0x970, 64], berries: [0xa70, 72] } },
-  sm: { gen: 7, maxId: 920, size: 0xde0, table: true, pockets: { items: [0x000, 430], key: [0x6b8, 184], tm: [0x998, 108], medicine: [0xb48, 64], berries: [0xc48, 72], z: [0xd68, 30] } },
-  usum: { gen: 7, maxId: 959, size: 0xe28, table: true, pockets: { items: [0x000, 427], key: [0x6ac, 198], tm: [0x9c4, 108], medicine: [0xb74, 60], berries: [0xc64, 67], z: [0xd70, 35], battle: [0xdfc, 11] } },
+  xy: { gen: 6, maxId: 717, size: 0xb88, misc: { at: [0x08c67554], off: 0x3140, money: 8 }, pockets: { items: [0x000, 400], key: [0x640, 96], tm: [0x7c0, 106], medicine: [0x968, 64], berries: [0xa68, 72] } },
+  oras: { gen: 6, maxId: 775, size: 0xb90, misc: { at: [0x08c6ac80], off: 0x3148, money: 8, bp: [0x30, 2] }, pockets: { items: [0x000, 400], key: [0x640, 96], tm: [0x7c0, 108], medicine: [0x970, 64], berries: [0xa70, 72] } },
+  sm: { gen: 7, maxId: 920, size: 0xde0, table: true, misc: { at: [0x330d5934], off: 0x3688, money: 4, bp: [0x11c, 4] }, pockets: { items: [0x000, 430], key: [0x6b8, 184], tm: [0x998, 108], medicine: [0xb48, 64], berries: [0xc48, 72], z: [0xd68, 30] } },
+  usum: { gen: 7, maxId: 959, size: 0xe28, table: true, misc: { at: [0x33011934], off: 0x38d8, money: 4, bp: [0x11c, 4] }, pockets: { items: [0x000, 427], key: [0x6ac, 198], tm: [0x9c4, 108], medicine: [0xb74, 60], berries: [0xc64, 67], z: [0xd70, 35], battle: [0xdfc, 11] } },
 };
 const ctrLen = (L) => L.size + Object.keys(L.pockets).length * 4; // the block and the pointer table behind it
 const hex = (v) => `0x${(v >>> 0).toString(16).toUpperCase().padStart(8, '0')}`;
@@ -146,15 +168,23 @@ function ctrBags(entry, state) {
 export function cheatRegions(entry) {
   const L = layoutOf(entry);
   if (L?.kind !== 'ctr') return [];
-  return ctrBags(entry, null).map((addr) => ({ addr, len: ctrLen(L), name: 'bag' }));
+  return [...ctrBags(entry, null).map((addr) => ({ addr, len: ctrLen(L), name: 'bag' })),
+    ...(L.misc?.at || []).map((bag) => ({ addr: bag + L.misc.off, len: miscLen(L), name: 'money' }))];
 }
+/** The part of the Misc block the money and Battle Points cheats read. */
+const miscLen = (L) => Math.max(L.misc.money + 4, L.misc.bp ? L.misc.bp[0] + L.misc.bp[1] : 0);
 
 function layoutOf(entry) {
   if (!entry) return null;
+  // a hack that renumbered its items (shared/hackprofiles.mjs `off: cheats` – Boundless Black 2): no bag layout, so no
+  // cheats, gifts or Poké Ball count – rather than base-game item numbers written into its bag
+  if (entry.hack && hackOff({ hackId: entry.hack }, 'cheats')) return null;
   if (entry.gen >= 6) return CTR[entry.id] && entry.gen === CTR[entry.id].gen ? { kind: 'ctr', ...CTR[entry.id] } : null;
   const id = String(entry.id || '').replace(/~.*$/, ''); // scanned DS relatives: "heartgold_us~IPKD"
   if (entry.gen <= 2) {
-    if (!GB[id]) return null;
+    // a cart of another language or one that isn't the English (parse.mjs findGbEntry: "red_us~de", `confirm`): its bag
+    // isn't known to be where the English game keeps it – nothing is written into it
+    if (!GB[id] || id !== String(entry.id || '') || entry.confirm) return null;
     // a Game Boy hack whose WRAMX bank moved (shared/live/romwram.mjs: the entry carries the shift) keeps its bag there too
     const d = entry.wram && Object.keys(entry.wram.moved || {}).some((a) => /^0xD/i.test(a)) ? entry.wram.delta : 0;
     const L = { kind: 'gb', ...GB[id] };
@@ -223,6 +253,7 @@ export function cheatSupported(entry, cheat = 'rareCandy', { untried = false } =
   const c = CHEATS[cheat];
   if (!c || !entry) return false;
   if (c.money) return moneySupported(entry, { untried });
+  if (c.bp) return bpSupported(entry);
   if (!layoutOf(entry) || !c.items[entry.gen]) return false;
   return untried || !c.checked || checkedLive(entry);
 }
@@ -252,13 +283,26 @@ export function cheatBlock({ supported, allowed, live, inBattle, linked = false 
 const bcdOk = (b) => b.every((x) => (x >> 4) <= 9 && (x & 15) <= 9);
 const gbItemOk = (gen, id) => (gen === 1 ? (id >= 1 && id <= 0x53) || (id >= 0xc4 && id <= 0xfe) : id >= 1 && id <= 0xfe);
 
+/** Why a Gen 1/2 item list (count, (id, quantity) pairs, 0xFF) at `b[o]` isn't one of at most `cap` items – null: it is. */
+function gbListWhy(gen, b, o, cap, ok = (id) => gbItemOk(gen, id)) {
+  const n = b[o];
+  if (n > cap) return `count ${n}`;
+  if (b[o + 1 + n * 2] !== 0xff) return 'end';
+  for (let i = 0; i < n; i++) {
+    const id = b[o + 1 + i * 2];
+    const q = b[o + 2 + i * 2];
+    if (!ok(id)) return `item ${i + 1}: 0x${id.toString(16)}`;
+    if (q < 1 || q > 99) return `item ${i + 1}: ×${q}`;
+  }
+  return null;
+}
+
 function gbBag(L, gen, read) {
-  const b = read(L.addr, 42);
+  const cap = L.cap || 20;
+  const b = read(L.addr, 2 + cap * 2);
   if (!b) return null;
-  const n = b[0];
-  if (n > (L.cap || 20) || b[1 + n * 2] !== 0xff) return null;
-  for (let i = 0; i < n; i++) if (!gbItemOk(gen, b[1 + i * 2]) || b[2 + i * 2] < 1 || b[2 + i * 2] > 99) return null;
-  if (L.money) {
+  if (gbListWhy(gen, b, 0, cap)) return null;
+  if (L.money && !L.moneyEnc) {
     const m = read(L.money, 3);
     if (!m || !bcdOk(m)) return null;
   }
@@ -266,15 +310,124 @@ function gbBag(L, gen, read) {
     const k = read(L.keyItems, 27);
     if (!k || k[0] > 25 || k[1 + k[0]] !== 0xff) return null;
   }
-  return { n, bytes: b };
+  return { n: b[0], bytes: b };
 }
 
 /** Gen 2's ball pocket: behind the key items (wNumKeyItems, 25 ids + 0xFF), 12 slots (pokecrystal wram.asm wNumBalls). */
-const gbBalls = (L) => ({ ...L, addr: L.keyItems + 27, keyItems: null, money: null, cap: 12 });
+const gbBalls = (L) => ({ ...L, addr: L.keyItems + 27, keyItems: null, money: null, moneyEnc: null, cap: 12 });
 
-function gbAdd(L, gen, mem, item, count) {
-  const bag = gbBag(L, gen, mem.read);
-  if (!bag) return { error: 'notFound' };
+// ---- finding the Gen 1/2 bag (#94) ----
+// The addresses above are the retail English games' (pret). A game whose bag is elsewhere or bigger – Yellow Legacy
+// keeps 59 items (BAG_ITEM_CAPACITY), Crystal Legacy 84 (MAX_ITEMS), so everything behind the items moves – is found by
+// what lies around the bag in every Gen 1/2 game (pret wram.asm), and only where exactly one place fits:
+//  Gen 1: wNumBagItems, the items (capacity × 2 + 1), wPlayerMoney (3 bytes BCD), wRivalName (a name: its 0x50 end within
+//         11 bytes), wOptions, wObtainedBadges, a spare byte, wLetterPrintingDelayFlags, wPlayerID – which must be the
+//         trainer ID of a Pokémon in the team (the player's own: the starter, a catch).
+//  Gen 2: wMoney (3 bytes big-endian, at most ₽999,999) 0x44 before the items, the TM/HM pocket (57 counts of at most
+//         99) right before them, wNumItems and the items, wNumKeyItems (at most 25 ids + 0xFF), wNumBalls (at most 12
+//         balls, every id a Poké Ball).
+// First where souldew knows the bag (with the retail capacity, then any other), then – when nothing fits there – the
+// whole of WRAMX (0xD000–0xDFFF), where the player's data is in every Gen 1/2 game. More than one place that fits: no
+// bag (nothing is written into memory that only looks like one).
+const GB_CAP_MAX = 100;
+const GB2_TMS = 57; // pokecrystal NUM_TMS + NUM_HMS: wTMsHMs, one count each
+const GB2_MONEY = 0x44; // wMoney → wNumItems (wMoney, wMomsMoney, wMomSavingMoney, wCoins, wBadges, wTMsHMs)
+
+/** The trainer IDs of the team (Gen 1: party_struct OT ID at +0x0C) – what wPlayerID has to be one of. */
+function gb1TeamIds(entry, read) {
+  const head = entry?.partyCountAddr ? read(parseInt(entry.partyCountAddr, 16), 8) : null;
+  if (!head || head[0] < 1 || head[0] > 6 || head[1 + head[0]] !== 0xff) return [];
+  const size = entry.structSize || 44;
+  const mons = read(parseInt(entry.partyAddr, 16), size * head[0]);
+  if (!mons) return [];
+  return Array.from({ length: head[0] }, (_, i) => (mons[i * size + 0x0c] << 8) | mons[i * size + 0x0d]);
+}
+
+/** Does a Gen 1/2 bag of `cap` items at `s` fit what lies around it (see above)? → null when it does, else why not. */
+function gbAroundWhy(gen, at, s, cap, ids) {
+  const len = 2 + cap * 2;
+  if (gen === 1) {
+    const b = at(s, len + 0x14);
+    if (!b) return 'unread';
+    const w = gbListWhy(1, b, 0, cap);
+    if (w) return w;
+    if (!bcdOk(b.subarray(len, len + 3))) return 'money';
+    const name = b.subarray(len + 3, len + 14);
+    if (name[0] === 0x50 || name[0] === 0 || !name.includes(0x50)) return 'rival';
+    if (!ids.includes((b[len + 0x12] << 8) | b[len + 0x13])) return 'trainer';
+    return null;
+  }
+  const pre = at(s - GB2_MONEY, GB2_MONEY);
+  const b = at(s, len + 27 + 26);
+  if (!pre || !b) return 'unread';
+  const w = gbListWhy(2, b, 0, cap, (id) => id >= 1 && id <= 0xfe && !GB2_BALLS.has(id));
+  if (w) return w;
+  const nk = b[len];
+  if (nk > 25 || b[len + 1 + nk] !== 0xff) return 'keyItems';
+  for (let i = 0; i < nk; i++) if (!gbItemOk(2, b[len + 1 + i])) return 'keyItems';
+  if (gbListWhy(2, b, len + 27, 12, (id) => GB2_BALLS.has(id))) return 'balls';
+  if (((pre[0] << 16) | (pre[1] << 8) | pre[2]) > MONEY_MAX) return 'money';
+  for (let i = GB2_MONEY - GB2_TMS; i < GB2_MONEY; i++) if (pre[i] > 99) return 'tms';
+  return null;
+}
+
+/** The layout of a Gen 1/2 bag found at `s` with `cap` items: its money (Gen 1 BCD behind the items, Gen 2 before them). */
+function gbLayoutAt(L, gen, s, cap, how) {
+  const len = 2 + cap * 2;
+  return gen === 1 ? { ...L, addr: s, cap, money: s + len, moneyEnc: 'bcd', how } : { ...L, addr: s, cap, keyItems: s + len, money: s - GB2_MONEY, moneyEnc: 'be24', how };
+}
+
+/**
+ * Where this Gen 1/2 game's bag is right now → { L (its layout: addr, cap, keyItems, money; `how` 'known' | 'capacity'
+ * | 'search'), n, bytes } or { why } – why not, for the report line (what didn't fit at the known address; the search's
+ * 'none' / 'ambiguous n'). 'known' without `moneyEnc`: the retail check alone (a team with none of the player's own
+ * Pokémon has no trainer ID to compare – the bag at its known place is taken as before).
+ */
+function gbFind(L, entry, read) {
+  const gen = entry.gen;
+  const win = read(0xd000, 0x1000);
+  const at = (a, len) => (win && a >= 0xd000 && a + len <= 0xe000 ? win.subarray(a - 0xd000, a - 0xd000 + len) : read(a, len));
+  const ids = gen === 1 ? gb1TeamIds(entry, read) : [];
+  const found = (s, cap, how) => {
+    const R = gbLayoutAt(L, gen, s, cap, how);
+    const bag = gbBag({ ...R, money: null, keyItems: null }, gen, at);
+    return bag ? { L: R, ...bag } : null;
+  };
+  // 1. where souldew knows it, the retail capacity, everything around it as it should be
+  const why = gbAroundWhy(gen, at, L.addr, 20, ids);
+  if (!why) return found(L.addr, 20, 'known');
+  // 2. the same place, a bag of another size (a hack that made the bag bigger)
+  const caps = [];
+  for (let c = 21; c <= GB_CAP_MAX && L.addr + 2 + c * 2 + 0x40 < 0xe000; c++) if (!gbAroundWhy(gen, at, L.addr, c, ids)) caps.push(c);
+  if (caps.length === 1) return found(L.addr, caps[0], 'capacity');
+  if (caps.length > 1) return { why: `${why} · capacity ambiguous ${caps.length}` };
+  // 3. the retail check alone – as souldew always took it (a Gen 1 team of traded Pokémon only: no trainer ID to compare)
+  const plain = gbBag(L, gen, at);
+  if (plain) return { L: { ...L, cap: 20, how: 'known' }, ...plain };
+  // 4. anywhere in WRAMX – exactly one place
+  if (!win) return { why: `${why} · search unread` };
+  const hits = [];
+  for (let s = 0xd000; s < 0xe000 && hits.length < 2; s++) {
+    if (s === L.addr) continue;
+    const n = win[s - 0xd000];
+    if (n > GB_CAP_MAX || s + 2 + n * 2 > 0xe000 || win[s - 0xd000 + 1 + n * 2] !== 0xff) continue; // (the quick test)
+    for (let c = Math.max(20, n); c <= GB_CAP_MAX && s + 2 + c * 2 + 0x40 < 0xe000 && hits.length < 2; c++) if (!gbAroundWhy(gen, at, s, c, ids)) hits.push([s, c]);
+  }
+  if (hits.length === 1) return found(hits[0][0], hits[0][1], 'search') || { why: `${why} · search moved` };
+  return { why: `${why} · search ${hits.length ? 'ambiguous' : 'none'}` };
+}
+
+/**
+ * Gen 1/2: `count` of an item into the bag gbFind found (`pocket` 'balls': Gen 2's ball pocket behind its key items) –
+ * onto its stack, else in the next slot as long as the bag has room (its own capacity).
+ */
+function gbAdd(L0, entry, mem, item, count, pocket = null) {
+  const gen = entry.gen;
+  const f = gbFind(L0, entry, mem.read);
+  if (!f.L) return { error: 'notFound', why: f.why };
+  const L = pocket === 'balls' && gen === 2 ? gbBalls(f.L) : f.L;
+  const bag = L === f.L ? f : gbBag(L, gen, mem.read);
+  if (!bag) return { error: 'notFound', why: 'balls' };
   const { n, bytes } = bag;
   for (let i = 0; i < n; i++) {
     if (bytes[1 + i * 2] !== item) continue;
@@ -294,26 +447,35 @@ function gbAdd(L, gen, mem, item, count) {
 
 const inEwram = (a) => a >= 0x02000000 && a < 0x02040000;
 
-function gbaBag(L, read, pocketName = 'items') {
+/**
+ * The Gen 3 bag through layout `L` → { addr, slots, bytes, q, money } – or null; `diag.why` then says what didn't fit
+ * (the report line of a failed cheat, #94): 'unread', 'pointers' (not both into EWRAM), 'key', 'money', 'items', 'balls'.
+ */
+function gbaBag(L, read, pocketName = 'items', diag = null) {
+  const no = (why) => {
+    if (diag) diag.why = why;
+    return null;
+  };
   let sb1 = L.sb1;
   let key = 0;
   if (L.sb1Ptr) {
     const p1 = read(L.sb1Ptr, 4);
     const p2 = read(L.sb2Ptr, 4);
-    if (!p1 || !p2) return null;
+    if (!p1 || !p2) return no('unread');
     sb1 = u32le(p1, 0);
     const sb2 = u32le(p2, 0);
-    if (!inEwram(sb1) || !inEwram(sb2)) return null;
+    if (!inEwram(sb1) || !inEwram(sb2)) return no('pointers');
     const k = read(sb2 + L.keyOff, 4);
-    if (!k) return null;
+    if (!k) return no('unread');
     key = u32le(k, 0);
     if (L.found) {
       key = foundKey(L, read, sb1, sb2);
-      if (key === null) return null;
+      if (key === null) return no('key');
     }
   }
   const money = read(sb1 + L.money, 4);
-  if (!money || ((u32le(money, 0) ^ key) >>> 0) > 999999) return null;
+  if (!money) return no('unread');
+  if (((u32le(money, 0) ^ key) >>> 0) > 999999) return no('money');
   const q = (v) => (v ^ key) & 0xffff;
   const pocket = (off, n, ok) => {
     const b = read(sb1 + off, n * 4);
@@ -325,11 +487,49 @@ function gbaBag(L, read, pocketName = 'items') {
     return b;
   };
   const items = pocket(L.items[0], L.items[1], (id) => id <= L.maxId);
+  if (!items) return no('items');
   const balls = pocket(L.balls[0], L.balls[1], (id) => id <= 12); // Master Ball … Premier Ball
-  if (!items || !balls) return null;
+  if (!balls) return no('balls');
   const [off, n] = L[pocketName];
   // (`money`: where the money is and the whole key it is XORed with – the money cheat)
   return { addr: sb1 + off, slots: n, bytes: pocketName === 'balls' ? balls : items, q, money: { addr: sb1 + L.money, key } };
+}
+
+// Emerald and FireRed/LeafGreen keep the pointers to their save blocks at a fixed place in IWRAM – per build: another
+// revision or language keeps them elsewhere (the other-language FireRed/LeafGreen 0xB0 lower). Where the known place
+// holds no pointers into EWRAM at all (#94: not a menu or a moment of the game – the build keeps them elsewhere),
+// IWRAM is searched: a pair of words pointing into EWRAM (SaveBlock1, SaveBlock2 right behind it) through which the bag
+// passes every check. Taken only when every pair that does points at the same save blocks; kept in state.gba3Ptrs.
+// (Where the known place does point into EWRAM the build is the one souldew knows: a bag that doesn't fit then is never
+// looked for elsewhere – Emerald moves its save blocks on every map change, and an old pointer to where they were
+// must never be written through.)
+const IWRAM = 0x03000000;
+const IWRAM_SIZE = 0x8000;
+
+/** The Gen 3 bag (gbaBag), its save block pointers searched for where they aren't at the known place → { bag } | { why }. */
+function gbaFind(L, read, state, pocketName = 'items') {
+  const diag = {};
+  const bag = gbaBag(L, read, pocketName, diag);
+  if (bag) return { bag };
+  if (!L.sb1Ptr || L.found || diag.why !== 'pointers') return { why: diag.why };
+  const via = (a) => gbaBag({ ...L, sb1Ptr: a, sb2Ptr: a + 4 }, read, pocketName);
+  if (state?.gba3Ptrs) {
+    const b = via(state.gba3Ptrs);
+    if (b) return { bag: b, moved: true };
+  }
+  const iw = read(IWRAM, IWRAM_SIZE);
+  if (!iw) return { why: 'pointers · search unread' };
+  const hits = [];
+  for (let o = 0; o + 8 <= iw.length; o += 4) {
+    const p1 = u32le(iw, o);
+    const p2 = u32le(iw, o + 4);
+    if (!inEwram(p1) || !inEwram(p2) || IWRAM + o === L.sb1Ptr) continue;
+    if (via(IWRAM + o)) hits.push({ at: IWRAM + o, to: `${p1}/${p2}` });
+    if (new Set(hits.map((h) => h.to)).size > 1) return { why: 'pointers · search ambiguous' };
+  }
+  if (!hits.length) return { why: 'pointers · search none' };
+  if (state) state.gba3Ptrs = hits[0].at;
+  return { bag: via(hits[0].at), moved: true };
 }
 
 /**
@@ -679,15 +879,17 @@ function ctrAdd(L, entry, mem, state, item, count, pocketName = 'medicine') {
   }
   const { addr, slots, g7, slot, idOf, countOf } = bag;
   const enc = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
-  for (let i = 0; i < slots; i++) {
-    const v = slot(i);
-    if (idOf(v) !== item) continue;
+  // its stack – or, in Gen 7, the slot the game (or a gift) emptied and kept its id in (count 0): it goes back there
+  const own = Array.from({ length: slots }, (_, i) => i).filter((i) => idOf(slot(i)) === item);
+  const at = own.find((k) => countOf(slot(k)) > 0) ?? own[0];
+  if (at !== undefined) {
+    const v = slot(at);
     const before = countOf(v);
     const after = Math.min(999, before + count);
     if (after === before) return { error: 'max', before };
     // the count only – Gen 7 keeps its sort index and NEW mark
-    return g7 ? commit(mem, [[addr + i * 4, enc(((v & ~(0x3ff << 10)) | (after << 10)) >>> 0)]], before, after)
-      : commit(mem, [[addr + i * 4 + 2, le16(after)]], before, after);
+    return g7 ? commit(mem, [[addr + at * 4, enc(((v & ~(0x3ff << 10)) | (after << 10)) >>> 0)]], before, after)
+      : commit(mem, [[addr + at * 4 + 2, le16(after)]], before, after);
   }
   for (let i = 0; i < slots; i++) {
     if (idOf(slot(i))) continue;
@@ -736,6 +938,39 @@ function commit(mem, writes, before, after) {
   }
   // the 3DS player answers once its host has written (between two frames)
   return results.some((r) => typeof r?.then === 'function') ? Promise.all(results).then(check, () => ({ error: 'write' })) : check(results);
+}
+
+/** The most the 3DS host writes at once: 256 bytes inside one 4 KB page (native/ctr-host/ctrhost.c MAX_WRITE). */
+export const CTR_WRITE_MAX = 256;
+/** `bytes` at `addr` as writes the 3DS host takes: none longer than CTR_WRITE_MAX, none across a 4 KB page. */
+export function ctrPieces(addr, bytes) {
+  const out = [];
+  for (let o = 0; o < bytes.length;) {
+    const a = addr + o;
+    const len = Math.min(bytes.length - o, CTR_WRITE_MAX, 0x1000 - (a & 0xfff));
+    out.push([a, bytes.slice(o, o + len)]);
+    o += len;
+  }
+  return out;
+}
+/**
+ * `val` over `old` at `addr` in pieces (ctrPieces), read back like commit. A refused piece puts the pieces that went in
+ * back the way they were (a pocket half moved up would show an item twice).
+ */
+function commitPieces(mem, addr, old, val, before, after) {
+  const pieces = ctrPieces(addr, val);
+  if (pieces.length === 1) return commit(mem, pieces, before, after);
+  const undo = (res) => {
+    if (res?.ok) return res;
+    const back = [];
+    for (const [a, bytes] of pieces) {
+      const got = mem.read(a, bytes.length);
+      if (got && bytes.every((x, k) => got[k] === x)) back.push(mem.write(a, Uint8Array.from(old.slice(a - addr, a - addr + bytes.length))));
+    }
+    return back.length ? Promise.all(back).then(() => res, () => res) : res;
+  };
+  const r = commit(mem, pieces, before, after);
+  return typeof r?.then === 'function' ? r.then(undo) : undo(r);
 }
 
 /**
@@ -798,6 +1033,7 @@ export function applyCheat(id, entry, mem, state, { amount, untried = false } = 
   if (!c || !cheatSupported(entry, id, { untried })) return { error: 'unsupported' };
   if (!cheatIdle(entry, mem.read)) return { error: 'busy' };
   if (c.money) return moneyCheat(entry, mem, state, amount ?? MONEY_STEPS[0], { untried });
+  if (c.bp) return bpCheat(entry, mem, state, amount ?? BP_STEPS[0]);
   const n = Number.isInteger(amount) && amount > 0 ? Math.min(999, amount) : c.count;
   // (a DS bag with nothing in it yet – Diamond right after the starter, Black before the Town Map – where it can only be
   // the bag: emptyBagOk)
@@ -812,10 +1048,10 @@ export function applyCheat(id, entry, mem, state, { amount, untried = false } = 
 /**
  * The games whose money the cheat was checked in, in the running game (scripts/rom-matrix.mjs --cheats): read, added,
  * set to the most and read back. By the addresses.json entry (Pearl, LeafGreen, the other-language FireRed/LeafGreen:
- * the same addresses as the game tried). Not here: the 3DS games (their money isn't known), and any game found
- * through a search or with moved RAM (a hack, another-language DS game).
+ * the same addresses as the game tried) – and the 3DS games, checked in souldew's 3DS host (CTR `misc`). Not here: any
+ * game found through a search or with moved RAM (a hack, another-language DS game).
  */
-const MONEY_CHECKED = new Set(['red_us', 'blue_us', 'yellow_us', 'gold_us', 'silver_us', 'crystal_us', 'ruby_us', 'sapphire_us', 'ruby_de', 'sapphire_de',
+const MONEY_CHECKED = new Set(['xy', 'oras', 'sm', 'usum', 'red_us', 'blue_us', 'yellow_us', 'gold_us', 'silver_us', 'crystal_us', 'ruby_us', 'sapphire_us', 'ruby_de', 'sapphire_de',
   'emerald_us', 'emerald_de', 'firered_us', 'leafgreen_us', 'firered_eu', 'leafgreen_eu', 'diamond_us', 'pearl_us', 'platinum_us', 'heartgold_us', 'soulsilver_us',
   'black_us', 'white_us', 'black2_us', 'white2_us']);
 
@@ -825,7 +1061,39 @@ export function moneySupported(entry, { untried = false } = {}) {
   if (!L || (!untried && !MONEY_CHECKED.has(String(entry.id || '')))) return false;
   if (L.kind === 'gba') return !L.found;
   if (L.kind === 'gb' || L.kind === 'ds') return !!gameOfEntry(entry);
-  return false;
+  return L.kind === 'ctr' && !!L.misc;
+}
+
+/** Can this game's Battle Points be changed – a 3DS game whose trainer card showed them (CTR `misc.bp`)? */
+export function bpSupported(entry) {
+  const L = layoutOf(entry);
+  return L?.kind === 'ctr' && !!L.misc?.bp && MONEY_CHECKED.has(String(entry.id || ''));
+}
+
+/**
+ * A 3DS game's Misc block, in the game without an update only (state.ctrVersion '1.0' – the version it was checked in):
+ * the bag has to check out at that version's address (CTR `misc.at`; empty there is fine – a new game's bag), then the
+ * money (`what` 'money') or the Battle Points ('bp') lie a fixed distance after it → { addr, value, encode, max } |
+ * { why: 'update' } (the game runs an update, or souldew can't tell) | null (no bag there, or a value the game can't
+ * hold).
+ */
+function ctrMisc(L, read, what, state) {
+  const M = L.misc;
+  if (!M || (what === 'bp' && !M.bp)) return null;
+  if (state?.ctrVersion !== '1.0') return { why: 'update' };
+  for (const bag of M.at) {
+    const c = ctrCheck(L, bag, read);
+    if (!c.ok && c.why !== 'empty') continue;
+    const [off, n] = what === 'bp' ? M.bp : [M.money, 4];
+    const addr = bag + M.off + off;
+    const b = read(addr, n);
+    if (!b) return null;
+    const value = n === 2 ? u16le(b, 0) : u32le(b, 0);
+    const max = what === 'bp' ? BP_MAX : MONEY_MAX_3DS;
+    if (value > max) return null;
+    return { addr, value, max, encode: (v) => (n === 2 ? le16(v) : [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, v >>> 24]) };
+  }
+  return null;
 }
 
 /**
@@ -842,9 +1110,10 @@ const MONEY_FROM_PARTY5 = { black: 0x21200 - 0x18e00, white: 0x21200 - 0x18e00, 
 async function locateMoneyFor(entry, read, state) {
   const L = layoutOf(entry);
   if (!L) return null;
+  if (L.kind === 'ctr') return ctrMisc(L, read, 'money', state);
   if (L.kind === 'gba') {
     const G = L.found ? null : L;
-    const bag = G && gbaBag(G, read);
+    const bag = G && gbaFind(G, read, state).bag;
     if (!bag) return null;
     const { addr, key } = bag.money;
     const b = read(addr, 4);
@@ -854,8 +1123,24 @@ async function locateMoneyFor(entry, read, state) {
   }
   const game = gameOfEntry(entry);
   if (!game) return null;
-  // (the bag has to read as a bag first: the game's memory is where souldew expects it)
-  if (L.kind === 'gb' && !gbBag(L, entry.gen, read)) return null;
+  if (L.kind === 'gb') {
+    // (the bag has to read as a bag first – the money is where it lies around the bag found: gbFind)
+    const f = gbFind(L, entry, read);
+    if (!f.L) return null;
+    if (f.L.moneyEnc) {
+      const b = read(f.L.money, 3);
+      if (!b) return null;
+      const bcd = f.L.moneyEnc === 'bcd';
+      const value = bcd ? ((b[0] >> 4) * 10 + (b[0] & 15)) * 10000 + ((b[1] >> 4) * 10 + (b[1] & 15)) * 100 + (b[2] >> 4) * 10 + (b[2] & 15) : (b[0] << 16) | (b[1] << 8) | b[2];
+      if (value > MONEY_MAX || (bcd && !bcdOk(b))) return null;
+      const d2 = (x) => ((Math.floor(x / 10) % 10) << 4) | (x % 10);
+      const encode = bcd ? (v) => [d2(Math.floor(v / 10000)), d2(Math.floor(v / 100) % 100), d2(v % 100)] : (v) => [(v >> 16) & 0xff, (v >> 8) & 0xff, v & 0xff];
+      return { addr: f.L.money, value, encode };
+    }
+    // (the retail check alone – a Gen 1 team without the player's own Pokémon: the money where the retail game keeps it,
+    // never in a hack whose RAM moved)
+    if (entry.wram?.delta) return null;
+  }
   if (L.kind === 'ds' && !dsBag(L, entry, read, state, 'items', emptyBagOk(L, entry, state, read))) return null;
   const at = await locateMoney(game, read);
   if (!at) return null;
@@ -866,9 +1151,9 @@ async function locateMoneyFor(entry, read, state) {
 }
 
 /**
- * The money cheat: `amount` ₽ more (capped at ₽999,999), or 'max' – set to ₽999,999. Written and read back like the
- * items (commit). → a Promise of { ok: true, before, after, added } | { error: 'unsupported' | 'notFound' | 'max' |
- * 'changed' | 'write', why? }. `entry`, `mem`, `state` as for addItem.
+ * The money cheat: `amount` ₽ more (capped at the most the game holds – moneyMax), or 'max' – set to that. Written and
+ * read back like the items (commit). → a Promise of { ok: true, before, after, added } | { error: 'unsupported' |
+ * 'notFound' | 'max' | 'changed' | 'write', why? }. `entry`, `mem`, `state` as for addItem.
  */
 export async function moneyCheat(entry, mem, state, amount, { untried = false } = {}) {
   if (!moneySupported(entry, { untried })) return { error: 'unsupported' };
@@ -880,10 +1165,33 @@ export async function moneyCheat(entry, mem, state, amount, { untried = false } 
   } catch {
     at = null;
   }
-  if (!at) return { error: 'notFound' };
-  const after = max ? MONEY_MAX : Math.min(MONEY_MAX, at.value + amount);
+  if (!at || at.why) return { error: 'notFound', ...(at?.why ? { why: at.why } : {}) };
+  return addTo(mem, at, at.max ?? MONEY_MAX, max, amount);
+}
+
+/** `amount` more of a value found (`at`: its place, value and encoding), capped at `cap` – or `toMax`: set to the cap. */
+function addTo(mem, at, cap, toMax, amount) {
+  const after = toMax ? cap : Math.min(cap, at.value + amount);
   if (after <= at.value) return { error: 'max', before: at.value };
   return commit(mem, [[at.addr, at.encode(after)]], at.value, after);
+}
+
+/**
+ * The Battle Points cheat (bpSupported): `amount` more (capped at 9,999), or 'max'. The same checks and answers as
+ * moneyCheat.
+ */
+export async function bpCheat(entry, mem, state, amount) {
+  if (!bpSupported(entry)) return { error: 'unsupported' };
+  const max = amount === 'max';
+  if (!max && !(Number.isInteger(amount) && amount > 0)) return { error: 'unsupported' };
+  let at;
+  try {
+    at = ctrMisc(layoutOf(entry), mem.read, 'bp', state);
+  } catch {
+    at = null;
+  }
+  if (!at || at.why) return { error: 'notFound', ...(at?.why ? { why: at.why } : {}) };
+  return addTo(mem, at, BP_MAX, max, amount);
 }
 
 /** The money this game holds now (null: not found) – the play screen's money cheat says it. */
@@ -942,17 +1250,20 @@ export function addItem(entry, mem, state, item, count = 1, { pocket = null, all
   if (L.kind === 'gb') {
     // Gen 2's ball pocket follows the key items: wNumKeyItems, 25 ids + 0xFF, then wNumBalls (pokecrystal wram.asm)
     // (12 slots there: MAX_BALLS – the PC's items follow right behind them)
-    const B = pocket === 'balls' && entry.gen === 2 ? gbBalls(L) : L;
-    return gbAdd(B, entry.gen, mem, item, count);
+    return gbAdd(L, entry, mem, item, count, pocket);
   }
   // (a found build's save block pointers: where the place reader found them – none yet, no bag)
   const G = L.found ? (state?.sb1PtrAddr ? { ...L, sb1Ptr: state.sb1PtrAddr, sb2Ptr: state.sb1PtrAddr + 4 } : null) : L;
   if (!G) return { error: 'notFound' };
-  const bag = L.kind === 'gba' ? gbaBag(G, mem.read, pocket === 'balls' ? 'balls' : 'items') : dsBag(L, entry, mem.read, state, pocket || 'medicine', allowEmpty && emptyBagOk(L, entry, state, mem.read));
+  if (L.kind === 'gba') {
+    const f = gbaFind(G, mem.read, state, pocket === 'balls' ? 'balls' : 'items');
+    if (!f.bag) return { error: 'notFound', ...(f.why ? { why: f.why } : {}) };
+    return slotAdd(f.bag, mem, item, count, 99, (v) => (v ^ f.bag.q(0)) & 0xffff); // q(0) = the key's low half (0 in Ruby/Sapphire)
+  }
+  const bag = dsBag(L, entry, mem.read, state, pocket || 'medicine', allowEmpty && emptyBagOk(L, entry, state, mem.read));
   // (a DS bag that would read as an empty one, but whose place nothing else confirms: say so – pick up an item first)
   if (!bag) return L.kind === 'ds' && allowEmpty && dsBag(L, entry, mem.read, state, pocket || 'medicine', true) ? { error: 'notFound', why: 'empty' } : { error: 'notFound' };
-  const key = L.kind === 'gba' ? bag.q(0) : 0; // q(0) = the key's low half (0 in Ruby/Sapphire)
-  return slotAdd(bag, mem, item, count, L.kind === 'ds' ? 999 : 99, (v) => (v ^ key) & 0xffff);
+  return slotAdd(bag, mem, item, count, 999, (v) => v & 0xffff);
 }
 
 // ---------------------------------------------------------------------------
@@ -971,9 +1282,11 @@ function giftPocketsOf(L, entry) {
 /** One pocket as the gift code sees it: { slots: [{ item, count }], write info } or null when it isn't a bag. */
 function giftPocket(L, entry, read, state, pocket) {
   if (L.kind === 'gb') {
-    const B = pocket === 'balls' ? gbBalls(L) : L;
-    if (pocket === 'balls' && !gbBag(L, entry.gen, read)) return null; // (the items and key items must read as a bag first)
-    const bag = gbBag(B, entry.gen, read);
+    // (the items and key items must read as a bag first – where gbFind finds it)
+    const f = gbFind(L, entry, read);
+    if (!f.L) return null;
+    const B = pocket === 'balls' ? gbBalls(f.L) : f.L;
+    const bag = pocket === 'balls' ? gbBag(B, entry.gen, read) : f;
     if (!bag) return null;
     return { kind: 'gb', L: B, n: bag.n, bytes: bag.bytes, slots: Array.from({ length: bag.n }, (_, i) => ({ item: bag.bytes[1 + i * 2], count: bag.bytes[2 + i * 2] })) };
   }
@@ -985,7 +1298,7 @@ function giftPocket(L, entry, read, state, pocket) {
   let bag = null;
   if (L.kind === 'gba') {
     const G = L.found ? (state?.sb1PtrAddr ? { ...L, sb1Ptr: state.sb1PtrAddr, sb2Ptr: state.sb1PtrAddr + 4 } : null) : L;
-    bag = G && gbaBag(G, read, pocket === 'balls' ? 'balls' : 'items');
+    bag = G && gbaFind(G, read, state, pocket === 'balls' ? 'balls' : 'items').bag;
   } else {
     if (!L.pockets[pocket]) return null;
     bag = dsBag(L, entry, read, state, pocket, !!state?.saveBase);
@@ -1011,6 +1324,27 @@ export function bagItems(entry, read, state = null) {
     for (const s of p.slots) if (s.item && s.count > 0) out.push({ item: s.item, count: s.count, pocket });
   }
   return any ? out : null;
+}
+
+/**
+ * The Z-Crystals in a Sun/Moon or Ultra Sun/Ultra Moon bag → their item ids (a crystal given to a Pokémon to hold stays
+ * in the pocket), or null when the bag isn't read right now – only a bag that checks out as a whole (ctrCheck: every
+ * slot of every pocket an item of it, an empty bag only where the pocket table vouches for it), so an empty pocket is a
+ * real "none yet". The level caps count the trials passed by them
+ * (shared/routes.mjs trialsPassed). `entry`, `read`, `state` as for readBalls.
+ */
+export function zCrystals(entry, read, state = null) {
+  const L = layoutOf(entry);
+  if (L?.kind !== 'ctr' || !L.pockets.z) return null;
+  const bag = ctrFind(L, entry, read, state, 'z');
+  if (!bag) return null;
+  const out = [];
+  // (an id the game keeps with count 0 counts too: a Z-Crystal never leaves the bag – it was obtained)
+  for (let i = 0; i < bag.slots; i++) {
+    const id = bag.idOf(bag.slot(i));
+    if (id) out.push(id);
+  }
+  return out;
 }
 
 /**
@@ -1044,12 +1378,20 @@ export function removeItem(entry, mem, state, item, count = 1, { pocket = null }
     const { bag } = p;
     const enc = (v) => [v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff];
     const v = bag.slot(i);
-    if (after > 0) {
-      return then(bag.g7 ? commit(mem, [[bag.addr + i * 4, enc(((v & ~(0x3ff << 10)) | (after << 10)) >>> 0)]], before, after)
-        : commit(mem, [[bag.addr + i * 4 + 2, le16(after)]], before, after));
-    }
-    const rest = Array.from(bag.bytes.subarray((i + 1) * 4, bag.slots * 4));
-    return then(commit(mem, [[bag.addr + i * 4, [...rest, 0, 0, 0, 0]]], before, after));
+    // Sun/Moon, Ultra Sun/Ultra Moon: one slot, one write. A stack that runs out keeps its id with count 0 – the way the
+    // game empties a slot itself (#45: a Quick Claw given to a Pokémon left exactly its id) –, never the rest of the pocket
+    // moved up: that was one write of up to 1.7 KB (427 Items slots), and the 3DS host takes 256 bytes inside one 4 KB
+    // page at most (CTR_WRITE_MAX) – every gift of a last one from the Items pocket was refused (3.0.1)
+    if (bag.g7) return then(commit(mem, [[bag.addr + i * 4, enc(after > 0 ? ((v & ~(0x3ff << 10)) | (after << 10)) >>> 0 : bag.idOf(v))]], before, after));
+    if (after > 0) return then(commit(mem, [[bag.addr + i * 4 + 2, le16(after)]], before, after));
+    // X/Y, ORAS: the used slots after it move up (only those – the empty ones behind them stay as they are), in pieces
+    // the 3DS host takes, sent together (it writes them between the same two frames)
+    let last = i;
+    for (let k = bag.slots - 1; k > i; k--) if (bag.slot(k)) { last = k; break; }
+    const at = bag.addr + i * 4;
+    const old = Array.from(bag.bytes.subarray(i * 4, (last + 1) * 4));
+    const val = [...bag.bytes.subarray((i + 1) * 4, (last + 1) * 4), 0, 0, 0, 0];
+    return then(commitPieces(mem, at, old, val, before, after));
   }
   const { bag } = p;
   const key = L.kind === 'gba' ? bag.q(0) : 0; // the bag key's low half (0: no encryption)
@@ -1069,11 +1411,12 @@ export function bagRoom(entry, read, state, item, count = 1, { pocket = null } =
   const p = giftPocket(L, entry, read, state, pocket);
   if (!p) return null;
   const cap = L.kind === 'ds' || L.kind === 'ctr' ? 999 : 99;
-  const s = p.slots.find((x) => x.item === item && x.count > 0);
+  // (a 3DS slot that kept the item's id with count 0 takes it back – addItem puts it there)
+  const s = p.slots.find((x) => x.item === item && x.count > 0) || (p.kind === 'ctr' ? p.slots.find((x) => x.item === item) : null);
   if (s) return s.count + count <= cap;
   if (count > cap) return false;
   // Gen 1/2: a list of at most 20 items (Gen 2's ball pocket 12); the others: an empty slot
-  if (p.kind === 'gb') return p.n < (pocket === 'balls' ? 12 : 20);
+  if (p.kind === 'gb') return p.n < (p.L.cap || 20);
   return p.slots.some((x) => !x.item);
 }
 
@@ -1117,16 +1460,15 @@ export function readBalls(entry, read, state = null) {
   const L = layoutOf(entry);
   if (!L) return null;
   if (L.kind === 'gb') {
+    const f = gbFind(L, entry, read);
+    if (!f.L) return null;
     if (entry.gen === 1) {
-      const bag = gbBag(L, 1, read);
-      if (!bag) return null;
       let n = 0;
-      for (let i = 0; i < bag.n; i++) if (BALLS_GB1.has(bag.bytes[1 + i * 2])) n += bag.bytes[2 + i * 2];
+      for (let i = 0; i < f.n; i++) if (BALLS_GB1.has(f.bytes[1 + i * 2])) n += f.bytes[2 + i * 2];
       return n;
     }
     // Gen 2: the bag must read as a bag (items, key items), then the ball pocket behind the key items
-    if (!gbBag(L, 2, read)) return null;
-    const bag = gbBag(gbBalls(L), 2, read);
+    const bag = gbBag(gbBalls(f.L), 2, read);
     if (!bag) return null;
     let n = 0;
     for (let i = 0; i < bag.n; i++) n += bag.bytes[2 + i * 2];
@@ -1146,7 +1488,7 @@ export function readBalls(entry, read, state = null) {
   }
   if (L.kind === 'gba') {
     const G = L.found ? (state?.sb1PtrAddr ? { ...L, sb1Ptr: state.sb1PtrAddr, sb2Ptr: state.sb1PtrAddr + 4 } : null) : L;
-    const bag = G && gbaBag(G, read, 'balls');
+    const bag = G && gbaFind(G, read, state, 'balls').bag;
     if (!bag) return null;
     let n = 0;
     for (let i = 0; i < bag.slots; i++) if (u16le(bag.bytes, i * 4)) n += bag.q(u16le(bag.bytes, i * 4 + 2));

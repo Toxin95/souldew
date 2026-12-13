@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { findEntry, regionsFor } from '../shared/live/parse.mjs';
-import { addRareCandies, addMaxRepels, applyCheat, addItem, cheatSupported, cheatsFor, cheatBlock, cheatRegions, readBalls, locateCtrBag, ctrScanPlan, ctrScanWindow, CTR_WINDOW, RARE_CANDY, MAX_REPEL, POKE_BALL, CHEATS } from '../shared/live/cheats.mjs';
+import { addRareCandies, addMaxRepels, applyCheat, addItem, cheatSupported, cheatsFor, cheatBlock, cheatRegions, readBalls, zCrystals, locateCtrBag, ctrScanPlan, ctrScanWindow, CTR_WINDOW, RARE_CANDY, MAX_REPEL, POKE_BALL, CHEATS } from '../shared/live/cheats.mjs';
+import { trialsPassed } from '../shared/routes.mjs';
 
 // web/lib/run.mjs imports browser paths (/shared/…): map them onto the project folder.
 const ROOT = new URL('../', import.meta.url).href;
@@ -133,7 +134,10 @@ test('Gen 1: anything that is not a bag is left alone', () => {
   for (const [name, fill] of Object.entries(cases)) {
     const m = memory();
     fill(m);
-    assert.deepEqual(addRareCandies(e, m, {}), { error: 'notFound' }, name);
+    // (why not, for the report line: what didn't fit at the known address, and that nothing else fit either)
+    const r = addRareCandies(e, m, {});
+    assert.equal(r.error, 'notFound', name);
+    assert.match(r.why, /search none$/, name);
     assert.equal(m.writes, 0, name);
   }
   const full = memory();
@@ -161,7 +165,7 @@ test('Gen 2 (Crystal, Gold): items pocket, key items checked too', () => {
   const bad = memory();
   bad.poke(0xd5b7, [0, 0xff]);
   bad.poke(0xd5e1, [2, 0x07, 0x08, 0x00]);
-  assert.deepEqual(addRareCandies(g, bad, {}), { error: 'notFound' });
+  assert.deepEqual(addRareCandies(g, bad, {}), { error: 'notFound', why: 'keyItems · search none' });
 });
 
 test('Gen 3 Ruby/Sapphire (US + German): fixed SaveBlock1, plain quantities', () => {
@@ -208,9 +212,9 @@ test('Gen 3 Emerald / FireRed: through the save block pointers, quantities XOR t
     // a wrong key (money decodes to nonsense) or a pointer outside EWRAM: no write
     const wrong = gen3Encrypted(L);
     wrong.m.poke(0x02024a00 + L.keyOff, le32(0x0badf00d));
-    assert.deepEqual(addRareCandies(e, wrong.m, {}), { error: 'notFound' }, `${code} key`);
+    assert.deepEqual(addRareCandies(e, wrong.m, {}), { error: 'notFound', why: 'money' }, `${code} key`);
     const off = gen3Encrypted(L, { sb1: 0x03001000 });
-    assert.deepEqual(addRareCandies(e, off.m, {}), { error: 'notFound' }, `${code} pointer`);
+    assert.deepEqual(addRareCandies(e, off.m, {}), { error: 'notFound', why: 'pointers · search none' }, `${code} pointer`);
     assert.equal(wrong.m.writes + off.m.writes, 0);
   }
   // no Rare Candy yet: into the first free slot
@@ -219,6 +223,47 @@ test('Gen 3 Emerald / FireRed: through the save block pointers, quantities XOR t
   m.poke(sb1 + L.items + 4, slot(0, k)); // slot 1 cleared
   assert.deepEqual(addRareCandies(entry({ platform: 'gba', code: 'BPEE' }), m, {}), { ok: true, before: 0, after: 99, added: 99 });
   assert.deepEqual([u16(m, sb1 + L.items + 4), u16(m, sb1 + L.items + 6)], [68, 99 ^ k]);
+});
+
+// #94: a build that keeps its save block pointers somewhere else in IWRAM (another revision or language) – found when
+// the known place holds no pointers at all, and only when every pair that passes points at the same save blocks
+test('Gen 3 (#94): the save block pointers searched for in IWRAM – found where the known place holds none, never past a doubt', () => {
+  const L = { sb1Ptr: 0x03005d8c, sb2Ptr: 0x03005d90, keyOff: 0xac, money: 0x490, items: 0x560, balls: 0x650 };
+  const e = entry({ platform: 'gba', code: 'BPEE' });
+  const moved = (at, more = null) => {
+    const g = gen3Encrypted({ ...L, sb1Ptr: at, sb2Ptr: at + 4 });
+    g.m.poke(L.sb1Ptr, le32(0x08001234)); // the known place: no pointer into EWRAM (code, another build's data)
+    more?.(g.m);
+    return g;
+  };
+  const { m, sb1, k } = moved(0x03004e10);
+  const state = {};
+  assert.deepEqual(addRareCandies(e, m, state), { ok: true, before: 10, after: 99, added: 89 });
+  assert.equal(u16(m, sb1 + L.items + 6), 99 ^ k);
+  assert.equal(state.gba3Ptrs, 0x03004e10, 'kept for the next cheat');
+  assert.deepEqual(addRareCandies(e, m, state), { error: 'max', before: 99 });
+  // a copy of the same pointers elsewhere (the stack): the same save blocks – fine
+  const copy = moved(0x03004e10, (mm) => mm.poke(0x03007e00, [...le32(0x02025a00), ...le32(0x02024a00)]));
+  assert.equal(addRareCandies(e, copy.m, {}).ok, true);
+  // two pairs to different save blocks that both pass: which one? nothing is written
+  const two = moved(0x03004e10, (mm) => {
+    const s1 = 0x02030000;
+    const s2 = 0x0202f000;
+    mm.poke(0x03007e00, [...le32(s1), ...le32(s2)]);
+    mm.poke(s2 + L.keyOff, le32(0));
+    mm.poke(s1 + L.money, le32(500));
+    mm.poke(s1 + L.items, slot(13, 1));
+  });
+  assert.deepEqual(addRareCandies(e, two.m, {}), { error: 'notFound', why: 'pointers · search ambiguous' });
+  assert.equal(two.m.writes, 0);
+  // the known place does point into EWRAM (Emerald moving its save blocks, a menu): never searched – old pointers in
+  // IWRAM may point where the blocks were
+  const known = gen3Encrypted(L);
+  known.m.poke(0x02025a00 + L.money, le32(0xffffffff));
+  known.m.poke(0x03004e10, [...le32(0x02020000), ...le32(0x02024a00)]);
+  known.m.poke(0x02020000 + L.money, le32((100 ^ 0x1234abcd) >>> 0));
+  assert.deepEqual(addRareCandies(e, known.m, {}), { error: 'notFound', why: 'money' });
+  assert.equal(known.m.writes, 0);
 });
 
 /** A Gen 4/5 bag: pockets at their offsets, medicine first slot Potion ×2. */
@@ -320,10 +365,13 @@ function sunBag(base = 0x330d5934, { ptrs = true } = {}) {
 
 test('3DS: all four games can get Rare Candies – the bag is watched with the party', () => {
   for (const t of [XY, '0004000000055E00', ORAS, '000400000011C500', SM, '0004000000175E00', '00040000001B5000', USUM]) assert.ok(cheatSupported(ctr(t)), t);
-  assert.deepEqual(cheatRegions(ctr(XY)).map((r) => [r.addr, r.len]), [[0x08c67564, 0xb88 + 20], [0x08c67554, 0xb88 + 20]]);
-  assert.deepEqual(cheatRegions(ctr(ORAS)).map((r) => r.addr), [0x08c6ec70, 0x08c6ac80]);
-  assert.deepEqual(cheatRegions(ctr(SM)).map((r) => [r.addr, r.len]), [[0x330d5934, 0xde0 + 24]]);
-  assert.deepEqual(cheatRegions(ctr(USUM)).map((r) => [r.addr, r.len]), [[0x33011934, 0xe28 + 28]]);
+  const bags = (e) => cheatRegions(e).filter((r) => r.name === 'bag');
+  assert.deepEqual(bags(ctr(XY)).map((r) => [r.addr, r.len]), [[0x08c67564, 0xb88 + 20], [0x08c67554, 0xb88 + 20]]);
+  assert.deepEqual(bags(ctr(ORAS)).map((r) => r.addr), [0x08c6ec70, 0x08c6ac80]);
+  assert.deepEqual(bags(ctr(SM)).map((r) => [r.addr, r.len]), [[0x330d5934, 0xde0 + 24]]);
+  assert.deepEqual(bags(ctr(USUM)).map((r) => [r.addr, r.len]), [[0x33011934, 0xe28 + 28]]);
+  // (and the money's block behind the bag of the version it was checked in – test/cheatmenu.test.mjs)
+  for (const t of [XY, ORAS, SM, USUM]) assert.equal(cheatRegions(ctr(t)).filter((r) => r.name === 'money').length, 1, t);
   assert.deepEqual(cheatRegions(entry({ platform: 'nds', code: 'IPKE' })), []);
   // Medicine items only: nothing lands in the wrong pocket (Poké Balls: into Items, asked for as 'balls' or 'items')
   assert.deepEqual(addItem(ctr(SM), sunBag(), {}, 4, 5), { error: 'unsupported' });
@@ -498,6 +546,25 @@ test('Ultra Moon / Sun 1.0: an empty bag is the bag where the game’s pocket ta
   assert.deepEqual(addRareCandies(ctr(XY), memory(), { g67: 1 }).tried, [{ at: '0x08C67554', why: 'empty' }, { at: '0x08C67564', why: 'empty' }]);
 });
 
+test('Sun/Moon, Ultra Sun/Ultra Moon: the Z-Crystals in the bag count the trials passed (level caps)', () => {
+  // Sun 1.0: Normalium Z (Ilima) and Fightinium Z (Hala) in the Z-Crystal pocket, Steelium Z (Molayne, no trial) too
+  const sun = g7Bag(memory(), 0x330d5934, { size: 0xde0, order: SUN_ORDER, items: [[0xd68, g7(807, 1)], [0xd6c, g7(813, 1)], [0xd70, g7(817, 1)]] });
+  assert.deepEqual(zCrystals(ctr(SM), sun.read, { g67: 0 }), [807, 813, 817]);
+  assert.equal(trialsPassed('sm', zCrystals(ctr(SM), sun.read, { g67: 0 })), 2);
+  // Ultra Moon 1.0: a fresh bag the table vouches for – none yet (0 trials, not "unknown")
+  const um = g7Bag(memory(), 0x33011934);
+  assert.deepEqual(zCrystals(ctr(USUM), um.read, { g67: 0 }), []);
+  assert.equal(trialsPassed('usum', []), 0);
+  // a crystal kept with count 0 (as the game keeps an id it emptied) still counts: it was obtained
+  const um2 = g7Bag(memory(), 0x33011934, { items: [[0xd70, g7(807, 0)], [0xd74, g7(824, 1)]] });
+  assert.equal(trialsPassed('usum', zCrystals(ctr(USUM), um2.read, { g67: 0 })), 2);
+  // not read: nothing there that checks out, X/Y (no Z-Crystals), unknown family
+  assert.equal(zCrystals(ctr(USUM), memory().read, {}), null);
+  assert.equal(zCrystals(ctr(XY), memory().read, {}), null);
+  assert.equal(trialsPassed('usum', null), undefined);
+  assert.equal(trialsPassed('xy', [807]), undefined);
+});
+
 test('Ultra Sun / Ultra Moon: a slot the game emptied but kept the id of (count 0) doesn’t hide the bag (#45)', () => {
   for (const t of [USUM, '00040000001B5000']) {
     const e = ctr(t);
@@ -615,7 +682,8 @@ test('3DS search: the windows – 64 KB, overlapping by more than a bag, a few p
     const e = ctr(t);
     const plan = ctrScanPlan(e);
     const wins = plan.flat();
-    const len = cheatRegions(e)[0].len;
+    const bagRegions = cheatRegions(e).filter((r) => r.name === 'bag');
+    const len = bagRegions[0].len;
     assert.ok(plan.every((r) => r.length <= 6), t);
     // next to the game's own regions: never more than the player reads (16)
     assert.ok(regionsFor(e).length + cheatRegions(e).length + 6 <= 16, t);
@@ -623,9 +691,9 @@ test('3DS search: the windows – 64 KB, overlapping by more than a bag, a few p
     const sorted = wins.map((w) => w.addr).sort((a, b) => a - b);
     for (let i = 1; i < sorted.length; i++) assert.ok(sorted[i] - sorted[i - 1] <= CTR_WINDOW - len, `${t}: windows overlap by a bag`);
     // ±0x50000 around each known address, nearest first
-    for (const { addr } of cheatRegions(e)) {
+    for (const { addr } of bagRegions) {
       assert.ok(sorted[0] <= addr - 0x50000 && sorted.at(-1) + CTR_WINDOW >= addr + 0x50000 + len, t);
-      assert.ok(wins[0].addr <= addr + 0x8000 || cheatRegions(e).length > 1, t);
+      assert.ok(wins[0].addr <= addr + 0x8000 || bagRegions.length > 1, t);
     }
   }
   assert.deepEqual(ctrScanPlan(entry({ platform: 'nds', code: 'IPKE' })), []);
@@ -716,7 +784,7 @@ test('Max Repels, Gen 3: Ruby/Sapphire plain, Emerald/FireRed encrypted – the 
     assert.deepEqual(addMaxRepels(e, m, {}), { ok: true, before: 95, after: 99, added: 4 });
     const wrong = gen3Encrypted(L);
     wrong.m.poke(0x02024a00 + L.keyOff, le32(0x0badf00d));
-    assert.deepEqual(addMaxRepels(e, wrong.m, {}), { error: 'notFound' }, `${code} key`);
+    assert.deepEqual(addMaxRepels(e, wrong.m, {}), { error: 'notFound', why: 'money' }, `${code} key`);
     assert.equal(wrong.m.writes, 0);
   }
 });

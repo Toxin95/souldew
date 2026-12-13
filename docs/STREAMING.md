@@ -33,6 +33,27 @@ The widgets:
 - **Alerts** – death (with the whole linked group and the opponent), catch, badge, evolution, every 10th level, run over; optional chiptune sound.
 - **Stats bar.**
 
+**Challenge mode widgets** (3.1) – listed on the Stream page while the run uses challenge modes:
+
+- **Challenge modes** – a strip with every mode that is on and what it is doing: the roulette's pick, the bomb's
+  carrier, the drawn type(s), the lives left, a boss battle on the line.
+- **Roulette wheel** – spins live the moment the host's app draws, in step with the app (a draw that is a few seconds
+  old when the overlay gets it spins for the rest of the time), then shows the group whose fall ends the run and the
+  badge after which it spins again. Opened later, it shows where it landed.
+- **Bomb** – the carrier with its group, the bomb hopping over after every battle and the explosion when its carrier
+  falls; below, what the explosion costs.
+- **Type wheel** – the type lottery's wheel (one reel per player with "each their own"), spinning live like the
+  roulette, then the type the team has to keep to.
+- **Boss on the line** – invisible until a player is in a boss battle with Boss sudden death on, then a red plate with
+  the boss's Pokémon.
+- **Blame account** – SoulLink with several players: per player the deaths their own Pokémon set off, and at the end
+  of the run whose death ended it.
+
+The **Alerts** widget also announces the roulette's pick, the bomb going off (with the lives it cost), a Random link
+victim and which mode ended the run. All of them use the look, size and language options like the other widgets; with
+reduced motion (or `&anim=0`) nothing spins or moves. They show no invite codes, file names, seeds or spoilers – a type
+lottery's result is the run's rule, not a spoiler.
+
 **Coffee pop-up** – when someone meets a legendary or mythical Pokémon while live tracking runs, there's a 25 % chance
 (once per species and run, at most every 20 minutes) that the Alerts overlay shows a toast with a joke about that very
 Pokémon, the "Buy me a coffee" link and a QR code, for about 12 seconds. On by default; Settings › About switches it
@@ -64,6 +85,10 @@ Everything runs on this computer only (`127.0.0.1`), read-only, without room key
 ```
 
 `status` is the game's status word (Gen 3/4: bits 0–2 sleep, 3 poison, 4 burn, 5 freeze, 6 paralysis, 7 toxic) or a short code; `hp` 0 means fainted, `pair:<area>.state` `dead` means in the graveyard. Field names and meaning: `shared/overlay.mjs`.
+
+A run with challenge modes also has `modes` (the stream API's `modes` without the area names, see
+[STREAM_API.md](STREAM_API.md#challenge-modes)) and, with the type lottery, `typeNames` (every type's name in the
+overlay's language); `where:<slot>.fight.boss` is `true` in a boss battle with Boss sudden death on.
 
 **Live** – `GET /api/runs/<id>/overlay/events?lang=en` is a Server-Sent Events stream: an `event: snapshot` with the same JSON right away, then a new one on every change (about 150 ms after it is saved); `event: test` for "Test alert", `event: gone` when the run was deleted. With `current` instead of an ID the stream follows the current run: when another run becomes current, the next `snapshot` is that run's (a different `id`), and `event: norun` says there is no run (yet). Pages of other websites get a 403 – an OBS browser source (no `Origin`) or a local script may read.
 

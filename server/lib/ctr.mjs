@@ -14,11 +14,12 @@ import { existsSync, mkdirSync, readdirSync, statSync, openSync, readSync, close
 import { join, extname } from 'node:path';
 import { homedir } from 'node:os';
 import { createHash, randomBytes } from 'node:crypto';
-import { BUNDLED_TOOLS, TOOLS_DIR, DATA_DIR, DEV, APP_ROOT } from './paths.mjs';
+import { BUNDLED_TOOLS, TOOLS_DIR, DATA_DIR, DEV, APP_ROOT, stableKey } from './paths.mjs';
 import { httpError } from './fsutil.mjs';
 import { identifyCtr } from '../../shared/ctr.mjs';
 import { nextRenderer, rendererFailure, withRenderer, withArg, scaleFor } from './ctrrenderer.mjs';
 import { ctrIntegrity } from './ctrcheck.mjs';
+import { PullStream } from './wsstream.mjs';
 
 export const PLATFORM_DIR = `${process.platform}-${process.arch}`;
 const EXE = process.platform === 'win32' ? 'ctrhost.exe' : 'ctrhost';
@@ -69,7 +70,9 @@ export function ctrDirs() {
 
 /**
  * The tools for this computer: { ok, host, core, vulkan, liveMemory } – or { ok: false, missing } when something is
- * missing. Vulkan on macOS: the bundled MoltenVK, else the one inside an installed Azahar.app.
+ * missing: 'host' (the player itself), 'vulkan' (Windows / Linux: the system's Vulkan loader – it comes with the
+ * graphics driver, the page tells the player to update it) or 'moltenvk' (macOS: the bundled MoltenVK, else the one
+ * inside an installed Azahar.app).
  */
 export function ctrTools({ azaharApp = null } = {}) {
   const dir = ctrDirs().find((d) => existsSync(join(d, EXE)) && existsSync(join(d, CORE)));
@@ -79,7 +82,8 @@ export function ctrTools({ azaharApp = null } = {}) {
     const own = join(dir, VULKAN);
     const fromApp = azaharApp ? join(azaharApp, 'Contents', 'Frameworks', VULKAN) : null;
     vulkan = existsSync(own) ? own : fromApp && existsSync(fromApp) ? fromApp : null;
-    if (!vulkan) return { ok: false, missing: 'vulkan', dir };
+    // (a damaged install, not the graphics driver – 'vulkan' means the system's loader is missing, ticket #72)
+    if (!vulkan) return { ok: false, missing: 'moltenvk', dir };
   } else {
     const own = join(dir, VULKAN);
     // the system's loader (Windows: with the graphics driver; Linux: libvulkan1), found by the dynamic linker – without
@@ -152,7 +156,8 @@ const sha256 = (b) => createHash('sha256').update(b).digest('hex');
 
 /** A save folder per game / run slot: the 3DS's SD card and system memory of that playthrough. */
 export function saveDirFor(key) {
-  const h = createHash('sha1').update(String(key)).digest('hex').slice(0, 16);
+  // (stableKey: a library game's key holds its path – the same folder after the data folder moved)
+  const h = createHash('sha1').update(String(stableKey(key))).digest('hex').slice(0, 16);
   return join(DATA_DIR, DEV ? 'runs/.ctr' : 'ctr', 'saves', h);
 }
 
@@ -342,7 +347,9 @@ export class CtrSessions {
 
   status() {
     const s = this.current;
-    return s ? { id: s.id, running: !s.exit, exit: s.exit, exitText: exitText(s.exit), events: s.events.slice(-5), gpu: s.gpu || null, ...(s.renderer ? { renderer: s.renderer, scale: s.scale || 1, fellBack: s.fellBack || [] } : {}), ...(s.file ? { file: s.file } : {}) } : null;
+    return s ? { id: s.id, running: !s.exit, exit: s.exit, exitText: exitText(s.exit), events: s.events.slice(-5), gpu: s.gpu || null, ...(s.renderer ? { renderer: s.renderer, scale: s.scale || 1, fellBack: s.fellBack || [] } : {}), ...(s.file ? { file: s.file } : {}),
+      // the page's streams so far: how each ended (ticket #77 – "Save diagnostics" shows why a picture stopped coming)
+      streams: { opened: s.streamsOpened || 0, attached: s.stream ? streamKind(s.stream) : null, ended: (s.streamLog || []).slice(-8) } } : null;
   }
 
   /** For "Save diagnostics": the running session (with the end of its stderr) and how the last failed one ended. */
@@ -591,13 +598,21 @@ export class CtrSessions {
     s.stream?.end();
     clearTimeout(s.orphan);
     s.stream = res;
+    s.streamsOpened = (s.streamsOpened || 0) + 1;
+    const opened = Date.now();
     // the old stream may have held the host back (its 'drain' never comes once it is ended)
     this.release(s);
     for (const b of s.buffered) res.write(b);
     s.buffered = [];
     s.bufferedBytes = 0;
     if (s.closed) res.end();
-    res.on('close', () => {
+    let failed = null;
+    res.on('error', (e) => { failed ||= String(e?.code || e?.message || e).slice(0, 120); });
+    res.on('close', (info) => {
+      // how it ended, kept for "Save diagnostics" (a WebSocket says who closed it, its code and reason)
+      const end = info && typeof info === 'object' && info.kind ? info : { kind: streamKind(res), ms: Date.now() - opened, by: res.writableEnded ? 'server' : 'page', error: failed };
+      (s.streamLog ||= []).push({ at: new Date().toISOString(), running: !s.exit, ...end });
+      if (s.streamLog.length > 20) s.streamLog.shift();
       if (s.stream !== res) return;
       s.stream = null;
       this.release(s);
@@ -608,6 +623,21 @@ export class CtrSessions {
       }, 5000);
       s.orphan.unref?.();
     });
+  }
+
+  /**
+   * The pull fallback (server/lib/wsstream.mjs PullStream): one request of the page that reads the host this way –
+   * `token` names its stream (a new token: a new stream, which replaces the one before, as a new WebSocket does).
+   */
+  pull(id, token, res) {
+    const s = this.get(id);
+    if (typeof token !== 'string' || !/^[A-Za-z0-9_-]{6,40}$/.test(token)) throw httpError(400, 'bad stream', 'badRequest');
+    let sink = s.stream instanceof PullStream && s.stream.token === token ? s.stream : null;
+    if (!sink) {
+      sink = new PullStream(token);
+      this.attachStream(id, sink);
+    }
+    sink.serve(res);
   }
 
   send(id, body) {
@@ -645,6 +675,8 @@ export class CtrSessions {
 }
 
 const writable = (res) => !!res && !res.destroyed && !res.writableEnded;
+/** What carries the page's stream: 'ws' (wsstream.mjs), 'pull' (its fallback) or 'http' (the 3.0.0 response). */
+const streamKind = (res) => (res instanceof PullStream ? 'pull' : typeof res?.info === 'function' ? 'ws' : 'http');
 
 /** The installed tools folder's contents (for the status / diagnostics). */
 export function ctrInventory() {

@@ -90,19 +90,37 @@ class StreamSocket extends EventEmitter {
     this.handled = 0; // what the page says it has handled of them
     this.full = false; // the socket's own buffer is full
     this.waiting = false; // a write said "wait": 'drain' is owed
+    this.openedAt = Date.now();
+    // how it ended, for "Save diagnostics" (ticket #77: a 3DS picture that never arrived, a stream that ended after 1.5 s
+    // while the game ran on – nobody could tell why): who closed it, the close code and reason, the socket's error
+    this.closedBy = null; // 'page' | 'server' | 'network' | 'protocol'
+    this.code = null;
+    this.reason = '';
+    this.error = null;
     socket.setNoDelay(true);
     socket.on('drain', () => {
       this.full = false;
       this.maybeDrain();
     });
-    socket.on('error', () => {}); // ('close' follows)
-    socket.on('close', () => {
+    socket.on('error', (e) => { // ('close' follows)
+      this.error ||= String(e?.code || e?.message || e).slice(0, 120);
+    });
+    socket.on('close', (hadError) => {
       this.ended = true;
-      this.emit('close');
+      // (gone without a close frame: the page vanished, or something between page and server cut it – security software)
+      this.closedBy ||= 'network';
+      if (hadError) this.error ||= 'socket error';
+      this.emit('close', this.info());
     });
     socket.on('data', frameReader((op, payload) => {
-      if (op === 0x8) this.end(); // the page closes it
-      else if (op === 0x9) this.raw(0xa, payload); // ping → pong
+      if (op === 0x8) { // the page closes it (code and reason: RFC 6455 §5.5.1)
+        if (!this.closedBy) {
+          this.closedBy = 'page';
+          this.code = payload.length >= 2 ? payload.readUInt16BE(0) : 1005;
+          this.reason = payload.length > 2 ? payload.subarray(2, 125).toString('utf8') : '';
+        }
+        this.end();
+      } else if (op === 0x9) this.raw(0xa, payload); // ping → pong
       else if (op === 0x2 && payload.length === 8) {
         const n = payload.readDoubleLE(0);
         if (Number.isFinite(n) && n > this.handled && n <= this.sent) {
@@ -110,7 +128,15 @@ class StreamSocket extends EventEmitter {
           this.maybeDrain();
         }
       }
-    }, () => socket.destroy()));
+    }, () => {
+      this.closedBy ||= 'protocol';
+      socket.destroy();
+    }));
+  }
+
+  /** What "Save diagnostics" keeps of this stream: how long it ran, how much went, how it ended. */
+  info() {
+    return { kind: 'ws', ms: Date.now() - this.openedAt, sent: this.sent, handled: this.handled, by: this.closedBy, code: this.code, reason: this.reason || null, error: this.error };
   }
 
   /** The page is behind by more than the window, or the socket is full. */
@@ -156,6 +182,10 @@ class StreamSocket extends EventEmitter {
   /** Close it (a normal close: 1000). */
   end() {
     if (this.ended) return;
+    if (!this.closedBy) {
+      this.closedBy = 'server';
+      this.code = 1000;
+    }
     if (!this.socket.destroyed) {
       this.socket.write(frameHeader(0x8, 2));
       this.socket.end(Buffer.from([0x03, 0xe8]));
@@ -188,5 +218,132 @@ export function refuse(socket, status = 403) {
     socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   } catch {
     socket.destroy();
+  }
+}
+
+/**
+ * The fallback when the WebSocket can't deliver (ticket #77: on one Windows PC a 3DS picture never arrived – a black
+ * screen with "…"; earlier the stream ended after 1.5 s while the game ran on): the page fetches what the host wrote
+ * since its last request, one short HTTP response at a time (GET /api/ctr/pull, /api/native/pull). Every response ends
+ * – nothing a "web shield" holds back until the end of an endless body – and a request waits up to `waitMs` when there
+ * is nothing yet. Written like the WebSocket (write → false once more than `window` waits, then 'drain'; end; 'close'),
+ * so the sessions hold a slow page's host back the same way. A page that stops asking for `idleMs` has gone: 'close'.
+ */
+export class PullStream extends EventEmitter {
+  constructor(token, { window = WINDOW, waitMs = 1000, idleMs = 5000, maxBytes = 8 * 1024 * 1024 } = {}) {
+    super();
+    Object.assign(this, { token, window, waitMs, idleMs, maxBytes });
+    this.queue = [];
+    this.queued = 0;
+    this.sent = 0; // bytes the host wrote into it
+    this.handled = 0; // bytes the page has fetched
+    this.pulls = 0;
+    this.ended = false;
+    this.closed = false;
+    this.waiting = false;
+    this.res = null; // a request waiting for something to answer with
+    this.openedAt = Date.now();
+    this.closedBy = null;
+    this.idleTimer = null;
+    this.armIdle();
+  }
+
+  get destroyed() {
+    return this.closed;
+  }
+
+  get writableEnded() {
+    return this.ended;
+  }
+
+  write(data) {
+    if (this.ended) return false;
+    this.queue.push(data);
+    this.queued += data.length;
+    this.sent += data.length;
+    if (this.res) this.answer(this.res);
+    if (this.queued <= this.window) return true;
+    this.waiting = true;
+    return false;
+  }
+
+  end() {
+    if (this.ended) return;
+    this.ended = true;
+    this.closedBy ||= 'server';
+    if (this.res) this.answer(this.res);
+  }
+
+  /** One request of the page: answered now when something waits (or it has ended), else within waitMs. */
+  serve(res) {
+    this.pulls++;
+    clearTimeout(this.idleTimer);
+    if (this.res) this.answer(this.res); // (an older request still open: it goes back empty)
+    if (this.closed) return this.reply(res, [], true);
+    if (this.queue.length || this.ended) return this.answer(res);
+    this.res = res;
+    res.waitTimer = setTimeout(() => this.res === res && this.answer(res), this.waitMs);
+    res.on('close', () => {
+      clearTimeout(res.waitTimer);
+      if (this.res !== res) return;
+      this.res = null;
+      this.armIdle();
+    });
+  }
+
+  answer(res) {
+    if (this.res === res) this.res = null;
+    clearTimeout(res.waitTimer);
+    if (res.destroyed) return this.armIdle(); // (the page gave up on this request: what waits stays for the next one)
+    const out = [];
+    let n = 0;
+    while (this.queue.length && (n === 0 || n + this.queue[0].length <= this.maxBytes)) {
+      const m = this.queue.shift();
+      out.push(m);
+      n += m.length;
+    }
+    this.queued -= n;
+    this.handled += n;
+    const last = this.ended && !this.queue.length;
+    this.reply(res, out, last);
+    if (this.waiting && this.queued <= this.window) {
+      this.waiting = false;
+      this.emit('drain');
+    }
+    if (last) this.close();
+    else this.armIdle();
+  }
+
+  reply(res, parts, last) {
+    try {
+      res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...(last ? { 'X-Stream-End': '1' } : {}) });
+      res.end(parts.length === 1 ? parts[0] : Buffer.concat(parts));
+    } catch {
+      // the page went away
+    }
+  }
+
+  armIdle() {
+    clearTimeout(this.idleTimer);
+    if (this.closed) return;
+    this.idleTimer = setTimeout(() => this.close('page'), this.idleMs);
+    this.idleTimer.unref?.();
+  }
+
+  close(by = null) {
+    if (this.closed) return;
+    this.closedBy ||= by || 'server';
+    this.closed = true;
+    this.ended = true;
+    clearTimeout(this.idleTimer);
+    if (this.res) this.reply(this.res, [], true);
+    this.res = null;
+    this.queue = [];
+    this.queued = 0;
+    this.emit('close', this.info());
+  }
+
+  info() {
+    return { kind: 'pull', ms: Date.now() - this.openedAt, sent: this.sent, handled: this.handled, pulls: this.pulls, by: this.closedBy, code: null, reason: null, error: null };
   }
 }

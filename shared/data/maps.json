@@ -236,6 +236,66 @@
    "musicAddr": "0x03000FC0",
    "musicSize": 2,
    "musicSource": "sCurrentMapMusic of leafgreen_us – inferred, not in either table: it sits 0x18 after sSaveDialogDelay (0x03000FA8), which Ironmon-Tracker lists unchanged for D/F/I/S, while the 0xB0 IWRAM shift shows from gMain on. Checked live in German FireRed/LeafGreen: it holds the map header's music (gMapHeader+0x10) on every map – 300 Pallet Town, 301 Oak's lab, 291 Route 1 – and the battle's song during a battle (297 trainer, 298 wild); the ROM loads 0x03000FC0 from 11 literal pools."
+  },
+  "white_us": {
+   "gen": 5,
+   "musicPtr": [
+    "0x02146268",
+    "0x2C",
+    "0x8"
+   ],
+   "musicSize": 2,
+   "musicSource": "White: [0x02146268] → the sound object, +0x2C → the BGM player, +8 its current sequence; checked live 02.12. (ROM matrix, White US/EU): Nuvema Town 1018, the lab 1064, Route 1 1037 as the zone headers name them, the gift-box scene 1161, the rival battle 1133, a wild battle 1128",
+   "musicRange": [
+    1000,
+    1499
+   ],
+   "musicPlaying": true
+  },
+  "black_us": {
+   "gen": 5,
+   "musicPtr": [
+    "0x02146248",
+    "0x2C",
+    "0x8"
+   ],
+   "musicSize": 2,
+   "musicSource": "as white_us, 0x20 lower (the ARM9 code names it at the same four places as White its own)",
+   "musicRange": [
+    1000,
+    1499
+   ],
+   "musicPlaying": true
+  },
+  "white2_us": {
+   "gen": 5,
+   "musicPtr": [
+    "0x02141134",
+    "0x2C",
+    "0x8"
+   ],
+   "musicSize": 2,
+   "musicSource": "as white_us – White 2: [0x02141134] +0x2C +8; checked live 02.12. (ROM matrix, White 2 US/EU): Aspertia City 1104, the gate 1065, Route 19 1179, Hugh's battle 1262, a wild battle 1128",
+   "musicRange": [
+    1000,
+    1499
+   ],
+   "musicPlaying": true
+  },
+  "black2_us": {
+   "gen": 5,
+   "musicPtr": [
+    "0x021410F4",
+    "0x2C",
+    "0x8"
+   ],
+   "musicSize": 2,
+   "musicSource": "as white2_us, 0x40 lower (the ARM9 code names it at the same three places as White 2 its own)",
+   "musicRange": [
+    1000,
+    1499
+   ],
+   "musicPlaying": true
   }
  },
  "tables": {

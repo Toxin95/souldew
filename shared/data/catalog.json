@@ -1446,6 +1446,586 @@
    "variantOf": "pokemon-white-2"
   },
   {
+   "id": "pokemon-black-fr",
+   "title": "Pokémon Black Version",
+   "titleDe": "Pokémon Schwarze Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "France",
+   "noIntroName": "Pokemon - Version Noire (France) (NDSi Enhanced)",
+   "serial": "IRBF",
+   "crc32": [
+    "308F9D56"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Version Noire (France) (NDSi Enhanced)",
+     "crc32": "308F9D56",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#3A3A3E",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Version%20Noire%20(France)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-fr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Version%20Noire%20(France)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black"
+  },
+  {
+   "id": "pokemon-white-fr",
+   "title": "Pokémon White Version",
+   "titleDe": "Pokémon Weiße Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "France",
+   "noIntroName": "Pokemon - Version Blanche (France) (NDSi Enhanced)",
+   "serial": "IRAF",
+   "crc32": [
+    "8B4CBA44"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Version Blanche (France) (NDSi Enhanced)",
+     "crc32": "8B4CBA44",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#B5B2AA",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Version%20Blanche%20(France)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-fr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Version%20Blanche%20(France)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white"
+  },
+  {
+   "id": "pokemon-black-2-fr",
+   "title": "Pokémon Black Version 2",
+   "titleDe": "Pokémon Schwarze Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "France",
+   "noIntroName": "Pokemon - Version Noire 2 (France) (NDSi Enhanced)",
+   "serial": "IREF",
+   "crc32": [
+    "99AFB52F"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Version Noire 2 (France) (NDSi Enhanced)",
+     "crc32": "99AFB52F",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#34404A",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Version%20Noire%202%20(France)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-2-fr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Version%20Noire%202%20(France)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black-2"
+  },
+  {
+   "id": "pokemon-white-2-fr",
+   "title": "Pokémon White Version 2",
+   "titleDe": "Pokémon Weiße Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "France",
+   "noIntroName": "Pokemon - Version Blanche 2 (France) (NDSi Enhanced)",
+   "serial": "IRDF",
+   "crc32": [
+    "27F31411"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Version Blanche 2 (France) (NDSi Enhanced)",
+     "crc32": "27F31411",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#A9A397",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Version%20Blanche%202%20(France)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-2-fr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Version%20Blanche%202%20(France)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white-2"
+  },
+  {
+   "id": "pokemon-black-es",
+   "title": "Pokémon Black Version",
+   "titleDe": "Pokémon Schwarze Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Spain",
+   "noIntroName": "Pokemon - Edicion Negra (Spain) (NDSi Enhanced)",
+   "serial": "IRBS",
+   "crc32": [
+    "2CA88FAA"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Edicion Negra (Spain) (NDSi Enhanced)",
+     "crc32": "2CA88FAA",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#3A3A3E",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Edicion%20Negra%20(Spain)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-es.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Edicion%20Negra%20(Spain)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black"
+  },
+  {
+   "id": "pokemon-white-es",
+   "title": "Pokémon White Version",
+   "titleDe": "Pokémon Weiße Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Spain",
+   "noIntroName": "Pokemon - Edicion Blanca (Spain) (NDSi Enhanced)",
+   "serial": "IRAS",
+   "crc32": [
+    "32657121"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Edicion Blanca (Spain) (NDSi Enhanced)",
+     "crc32": "32657121",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#B5B2AA",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Edicion%20Blanca%20(Spain)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-es.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Edicion%20Blanca%20(Spain)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white"
+  },
+  {
+   "id": "pokemon-black-2-es",
+   "title": "Pokémon Black Version 2",
+   "titleDe": "Pokémon Schwarze Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Spain",
+   "noIntroName": "Pokemon - Edicion Negra 2 (Spain) (NDSi Enhanced)",
+   "serial": "IRES",
+   "crc32": [
+    "06CE7DD3"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Edicion Negra 2 (Spain) (NDSi Enhanced)",
+     "crc32": "06CE7DD3",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#34404A",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Edicion%20Negra%202%20(Spain)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-2-es.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Edicion%20Negra%202%20(Spain)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black-2"
+  },
+  {
+   "id": "pokemon-white-2-es",
+   "title": "Pokémon White Version 2",
+   "titleDe": "Pokémon Weiße Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Spain",
+   "noIntroName": "Pokemon - Edicion Blanca 2 (Spain) (NDSi Enhanced)",
+   "serial": "IRDS",
+   "crc32": [
+    "EA70C572"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Edicion Blanca 2 (Spain) (NDSi Enhanced)",
+     "crc32": "EA70C572",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#A9A397",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Edicion%20Blanca%202%20(Spain)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-2-es.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Edicion%20Blanca%202%20(Spain)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white-2"
+  },
+  {
+   "id": "pokemon-black-it",
+   "title": "Pokémon Black Version",
+   "titleDe": "Pokémon Schwarze Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Italy",
+   "noIntroName": "Pokemon - Versione Nera (Italy) (NDSi Enhanced)",
+   "serial": "IRBI",
+   "crc32": [
+    "732BC6DC"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Versione Nera (Italy) (NDSi Enhanced)",
+     "crc32": "732BC6DC",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#3A3A3E",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Versione%20Nera%20(Italy)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-it.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Versione%20Nera%20(Italy)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black"
+  },
+  {
+   "id": "pokemon-white-it",
+   "title": "Pokémon White Version",
+   "titleDe": "Pokémon Weiße Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Italy",
+   "noIntroName": "Pokemon - Versione Bianca (Italy) (NDSi Enhanced)",
+   "serial": "IRAI",
+   "crc32": [
+    "2F025937"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Versione Bianca (Italy) (NDSi Enhanced)",
+     "crc32": "2F025937",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#B5B2AA",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Versione%20Bianca%20(Italy)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-it.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Versione%20Bianca%20(Italy)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white"
+  },
+  {
+   "id": "pokemon-black-2-it",
+   "title": "Pokémon Black Version 2",
+   "titleDe": "Pokémon Schwarze Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Italy",
+   "noIntroName": "Pokemon - Versione Nera 2 (Italy) (NDSi Enhanced)",
+   "serial": "IREI",
+   "crc32": [
+    "91E863E7"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Versione Nera 2 (Italy) (NDSi Enhanced)",
+     "crc32": "91E863E7",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#34404A",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Versione%20Nera%202%20(Italy)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-2-it.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Versione%20Nera%202%20(Italy)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black-2"
+  },
+  {
+   "id": "pokemon-white-2-it",
+   "title": "Pokémon White Version 2",
+   "titleDe": "Pokémon Weiße Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Italy",
+   "noIntroName": "Pokemon - Versione Bianca 2 (Italy) (NDSi Enhanced)",
+   "serial": "IRDI",
+   "crc32": [
+    "4D4433D9"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pokemon - Versione Bianca 2 (Italy) (NDSi Enhanced)",
+     "crc32": "4D4433D9",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#A9A397",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pokemon%20-%20Versione%20Bianca%202%20(Italy)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-2-it.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pokemon%20-%20Versione%20Bianca%202%20(Italy)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white-2"
+  },
+  {
+   "id": "pokemon-black-jp",
+   "title": "Pokémon Black Version",
+   "titleDe": "Pokémon Schwarze Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Japan",
+   "noIntroName": "Pocket Monsters - Black (Japan) (NDSi Enhanced)",
+   "serial": "IRBJ",
+   "crc32": [
+    "33AF46D5"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - Black (Japan) (NDSi Enhanced)",
+     "crc32": "33AF46D5",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2010,
+   "color": "#3A3A3E",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20Black%20(Japan)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-jp.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20Black%20(Japan)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black"
+  },
+  {
+   "id": "pokemon-white-jp",
+   "title": "Pokémon White Version",
+   "titleDe": "Pokémon Weiße Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Japan",
+   "noIntroName": "Pocket Monsters - White (Japan) (NDSi Enhanced)",
+   "serial": "IRAJ",
+   "crc32": [
+    "CAA820CB"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - White (Japan) (NDSi Enhanced)",
+     "crc32": "CAA820CB",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2010,
+   "color": "#B5B2AA",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20White%20(Japan)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-jp.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20White%20(Japan)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white"
+  },
+  {
+   "id": "pokemon-black-2-jp",
+   "title": "Pokémon Black Version 2",
+   "titleDe": "Pokémon Schwarze Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Japan",
+   "noIntroName": "Pocket Monsters - Black 2 (Japan) (Rev 1) (NDSi Enhanced)",
+   "serial": "IREJ",
+   "crc32": [
+    "29C68B2B"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - Black 2 (Japan) (Rev 1) (NDSi Enhanced)",
+     "crc32": "29C68B2B",
+     "sizeBytes": 536870912,
+     "revision": 1,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#34404A",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20Black%202%20(Japan)%20(Rev%201)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-2-jp.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20Black%202%20(Japan)%20(Rev%201)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black-2"
+  },
+  {
+   "id": "pokemon-white-2-jp",
+   "title": "Pokémon White Version 2",
+   "titleDe": "Pokémon Weiße Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Japan",
+   "noIntroName": "Pocket Monsters - White 2 (Japan) (Rev 1) (NDSi Enhanced)",
+   "serial": "IRDJ",
+   "crc32": [
+    "A9833314"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - White 2 (Japan) (Rev 1) (NDSi Enhanced)",
+     "crc32": "A9833314",
+     "sizeBytes": 536870912,
+     "revision": 1,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#A9A397",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20White%202%20(Japan)%20(Rev%201)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-2-jp.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20White%202%20(Japan)%20(Rev%201)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white-2"
+  },
+  {
+   "id": "pokemon-black-kr",
+   "title": "Pokémon Black Version",
+   "titleDe": "Pokémon Schwarze Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Korea",
+   "noIntroName": "Pocket Monsters - Black (Korea) (NDSi Enhanced)",
+   "serial": "IRBK",
+   "crc32": [
+    "523E8A13"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - Black (Korea) (NDSi Enhanced)",
+     "crc32": "523E8A13",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#3A3A3E",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20Black%20(Korea)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-black-kr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20Black%20(Korea)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-black"
+  },
+  {
+   "id": "pokemon-white-kr",
+   "title": "Pokémon White Version",
+   "titleDe": "Pokémon Weiße Edition",
+   "system": "nds",
+   "generation": 5,
+   "region": "Korea",
+   "noIntroName": "Pocket Monsters - White (Korea) (NDSi Enhanced)",
+   "serial": "IRAK",
+   "crc32": [
+    "672539F1"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - White (Korea) (NDSi Enhanced)",
+     "crc32": "672539F1",
+     "sizeBytes": 268435456,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2011,
+   "color": "#B5B2AA",
+   "uprSupported": true,
+   "cover": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Boxarts/Pocket%20Monsters%20-%20White%20(Korea)%20(NDSi%20Enhanced).png",
+   "coverLocal": "assets/covers/pokemon-white-kr.png",
+   "titleScreen": "https://raw.githubusercontent.com/libretro-thumbnails/Nintendo_-_Nintendo_DS/master/Named_Titles/Pocket%20Monsters%20-%20White%20(Korea)%20(NDSi%20Enhanced).png",
+   "variantOf": "pokemon-white"
+  },
+  {
+   "id": "pokemon-black-2-kr",
+   "title": "Pokémon Black Version 2",
+   "titleDe": "Pokémon Schwarze Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Korea",
+   "noIntroName": "Pocket Monsters - Black 2 (Korea) (NDSi Enhanced)",
+   "serial": "IREK",
+   "crc32": [
+    "9928FD8D"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - Black 2 (Korea) (NDSi Enhanced)",
+     "crc32": "9928FD8D",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#34404A",
+   "uprSupported": true,
+   "cover": null,
+   "coverLocal": null,
+   "titleScreen": null,
+   "variantOf": "pokemon-black-2"
+  },
+  {
+   "id": "pokemon-white-2-kr",
+   "title": "Pokémon White Version 2",
+   "titleDe": "Pokémon Weiße Edition 2",
+   "system": "nds",
+   "generation": 5,
+   "region": "Korea",
+   "noIntroName": "Pocket Monsters - White 2 (Korea) (NDSi Enhanced)",
+   "serial": "IRDK",
+   "crc32": [
+    "D3E316EF"
+   ],
+   "dumps": [
+    {
+     "noIntroName": "Pocket Monsters - White 2 (Korea) (NDSi Enhanced)",
+     "crc32": "D3E316EF",
+     "sizeBytes": 536870912,
+     "revision": 0,
+     "uprSupported": true
+    }
+   ],
+   "releaseYear": 2012,
+   "color": "#A9A397",
+   "uprSupported": true,
+   "cover": null,
+   "coverLocal": null,
+   "titleScreen": null,
+   "variantOf": "pokemon-white-2"
+  },
+  {
    "id": "pokemon-x",
    "title": "Pokémon X",
    "titleDe": "Pokémon X",
@@ -2455,6 +3035,40 @@
     "features",
     "baseCrc32"
    ]
+  },
+  {
+   "id": "boundless-black-2",
+   "name": "Pokémon Boundless Black 2",
+   "author": "magickappy",
+   "baseGameId": "pokemon-black-2",
+   "baseCrc32": "D4427FD1",
+   "system": "nds",
+   "patchFormat": "xdelta",
+   "latestVersion": "1.0.8",
+   "descriptionEn": "A Black 2 hack with all 1,025 Pokémon, Mega Evolution, regional forms and Johto as a second region.",
+   "descriptionDe": "Ein Schwarz-2-Hack mit allen 1.025 Pokémon, Mega-Entwicklung, regionalen Formen und Johto als zweiter Region.",
+   "features": [
+    "All 1,025 Pokémon",
+    "Mega Evolution",
+    "Regional forms",
+    "Johto as a second region"
+   ],
+   "difficulty": "hard",
+   "nuzlockeFriendly": true,
+   "uprCompatible": "no",
+   "uprNote": "It has a game code of its own (IMWE) and 1,025 Pokémon, 1,179 items and Generation 9's moves; UPR ZX only knows Black 2's data and doesn't load it. The community randomizers made for it are days old and personal projects – souldew doesn't use them.",
+   "color": "#3A3550",
+   "live": "partial",
+   "liveNote": "bb2",
+   "notes": "Released 28 November 2026 on the author’s GitHub: an xdelta patch for Black 2 (USA, Europe) in the download/ folder of its repository (not a release), whose result has the game code IMWE instead of IREO – recognised by that code (romCode; shared/hackprofiles.mjs), every version. Checked with the real v1.0.8 ROM from a new game to Route 19 – docs/TESTED_GAMES.md › Boundless Black 2 says what was checked and what wasn't yet.",
+   "uncertain": true,
+   "uncertainFields": [
+    "latestVersion",
+    "difficulty",
+    "nuzlockeFriendly",
+    "features"
+   ],
+   "romCode": "IMWE"
   },
   {
    "id": "blaze-black",

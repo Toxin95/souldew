@@ -7,6 +7,7 @@ import { resolve as resolveControls, resolveHotkeys, keyLabel, HOTKEY_ROWS } fro
 import { shortcut, IS_MAC } from '../lib/platform.mjs';
 import { ShowFirstStepsButton } from './firststeps.mjs';
 import { WHATS_NEW_EVENT } from '../lib/whatsnew.mjs';
+import { openStarPage } from './starask.mjs';
 import { uiScaleKeys } from '../lib/uiscale.mjs';
 
 /**
@@ -80,6 +81,7 @@ export const SHORTCUTS = (controls = null) => {
 export const buttonLabel = (id) => ({
   up: t('ctl.up', 'D-Pad up'), down: t('ctl.down', 'D-Pad down'), left: t('ctl.left', 'D-Pad left'), right: t('ctl.right', 'D-Pad right'),
   sneak: t('ctl.sneak', 'Circle Pad: half tilt (sneak)'),
+  stickUp: t('ctl.stickUp', 'Circle Pad up'), stickDown: t('ctl.stickDown', 'Circle Pad down'), stickLeft: t('ctl.stickLeft', 'Circle Pad left'), stickRight: t('ctl.stickRight', 'Circle Pad right'),
 }[id] || ({ start: 'Start', select: 'Select' }[id] || id.toUpperCase()));
 
 /** Current game-button keys (Settings › Controls, defaults otherwise). */
@@ -89,7 +91,9 @@ export function ControlsTable() {
   const k = (id) => keyLabel(m[id]);
   return html`<table class="data"><thead><tr><th>${t('keys.button', 'Console button')}</th><th>${t('keys.key', 'Key')}</th></tr></thead><tbody>
     ${[['D-Pad', ['up', 'down', 'left', 'right'].map(k).join(' ')], ['A', k('a')], ['B', k('b')], ['X (DS)', k('x')], ['Y (DS)', k('y')], ['L / R', `${k('l')} / ${k('r')}`],
-      ['Start', k('start')], ['Select', k('select')], [t('keys.sneak', 'Circle Pad half tilt – hold to sneak (3DS)'), k('sneak')],
+      ['Start', k('start')], ['Select', k('select')],
+      [t('keys.stick', 'Circle Pad (3DS)'), ['stickUp', 'stickDown', 'stickLeft', 'stickRight'].some((id) => m[id]) ? ['stickUp', 'stickDown', 'stickLeft', 'stickRight'].map(k).join(' ') : t('keys.stickDpad', 'D-Pad keys (Sun / Moon)')],
+      [t('keys.sneak', 'Circle Pad half tilt – hold to sneak (3DS)'), k('sneak')],
       [t('keys.touch', 'Touch screen (DS)'), t('keys.mouse', 'Mouse')]]
       .map(([a, b]) => html`<tr><td>${a}</td><td><span class="kbd">${b}</span></td></tr>`)}
   </tbody></table>`;
@@ -123,7 +127,8 @@ export function GuideView() {
   return html`<div class="stack-l">
     <div class="topbar"><h1>${t('guide.title', 'Help')}</h1>
       <div class="row tight"><a class="btn small ghost" href="#/thanks"><${Icon} name="heart" size=${14} />${t('thanks.open', 'Thank you')}</a>
-      <button class="btn small ghost" onClick=${() => dispatchEvent(new Event(WHATS_NEW_EVENT))}><${Icon} name="star" size=${14} />${t('wn.open', 'What’s new in 3.0')}</button></div></div>
+      <button class="btn small ghost" onClick=${() => dispatchEvent(new Event(WHATS_NEW_EVENT))}><${Icon} name="star" size=${14} />${t('wn.open', 'What’s new in 3.0')}</button>
+      <button class="btn small ghost" onClick=${openStarPage} title=${t('star.helpHint', 'souldew is free and open source – a star helps other players find it')}><${Icon} name="external" size=${14} />${t('star.help', 'Star souldew on GitHub')}</button></div></div>
     <div class="tabs" role="tablist" data-pad-tabs>
       ${[['start', t('guide.start', 'Getting started')], ['keys', t('guide.keys', 'Controls & shortcuts')], ['faq', t('guide.faq', 'Questions')]]
         .map(([k, l]) => html`<button role="tab" aria-selected=${tab === k} class=${tab === k ? 'on' : ''} onClick=${() => setTab(k)}>${l}</button>`)}

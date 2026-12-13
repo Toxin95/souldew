@@ -29,12 +29,14 @@
 // other).
 //
 // No Nintendo BIOS or firmware: melonDS's FreeBIOS and a generated firmware (per seat: own MAC address and nickname –
-// two consoles with one MAC can't talk) – the games' wireless code lives in the cartridge's ARM7 binary.
+// two consoles with one MAC can't talk) – the games' wireless code lives in the cartridge's ARM7 binary. A console that
+// joins from a running game keeps the address its game read when it started (each computer's own since 3.0.2; d_open).
 //
 // Alone (the souldew engine's solo seat, link_open.solo) the console is set up as the fast player's melonDS DS: the JIT
 // on, the 3D picture drawn on its own thread, melonDS DS's firmware (its default MAC, the nickname "melonDS DS") and the
-// computer's local time. Nothing there has to match another computer; a link session re-forms the consoles from their
-// states with the interpreter and the per-seat firmware before anyone links.
+// computer's local time, kept every frame (localClock – a loaded state doesn't put it back). Nothing there has to match
+// another computer; a link session re-forms the consoles from their states with the interpreter and the per-seat
+// firmware before anyone links.
 #include <NDS.h>
 #include <NDSCart.h>
 #include <Platform.h>
@@ -45,6 +47,7 @@
 #include <GPU.h>
 #include <GPU3D_Soft.h>
 
+#include <algorithm>
 #include <atomic>
 #include <condition_variable>
 #include <cstdarg>
@@ -110,6 +113,7 @@ struct Seat {
   std::vector<u32> video; // 256 × 384, top screen above the bottom one (0x00BBGGRR)
   std::vector<u8> sram;
   std::vector<u8> stateCache;
+  MacAddress firmwareMac{}; // the wireless address in its firmware (what a game reads when it starts)
 };
 
 int nseats;
@@ -119,6 +123,7 @@ std::condition_variable cv;
 int baton = -1;       // which seat runs; -1 = the caller of run_frame
 bool quitting = false;
 bool solo = false;    // one console alone (see the header)
+int64_t clockSecs = 0; // alone: the game clock setting – seconds on top of the computer's time (link_open.clock_s)
 int lastHost = -1;    // the seat that sent the last CMD frame (LocalMP's LastHostID)
 
 /** Pick the console that runs next (lock held). Returns -1 when the session frame is over. */
@@ -221,6 +226,24 @@ std::optional<Packet> waitFor(Seat &me, std::unique_lock<std::mutex> &lk, int ki
   return std::nullopt; // timed out
 }
 
+/**
+ * Alone, the console's clock follows the computer's local time every frame – as the fast player's melonDS DS does with
+ * melonds_start_time_mode "sync" (server/lib/native.mjs). A save state carries the clock: set once at boot, "where you
+ * left off" would put it back to when the state was taken (a DS game at 8 PM in the morning). A link session's consoles
+ * keep their shared clock (rtc_ms) – every peer must compute the same. The game clock setting (clockSecs) moves it
+ * forward or back from the computer's time, every frame as well.
+ */
+void localClock(melonDS::NDS &nds) {
+  const time_t now = time(nullptr) + static_cast<time_t>(clockSecs);
+  struct tm tm;
+#ifdef _WIN32
+  localtime_s(&tm, &now);
+#else
+  localtime_r(&now, &tm);
+#endif
+  nds.RTC.SetDateTime(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+}
+
 void seatMain(Seat *s) {
   std::unique_lock<std::mutex> lk(lock);
   for (;;) {
@@ -234,6 +257,7 @@ void seatMain(Seat *s) {
     if (in & LINK_TOUCH) s->nds->TouchScreen((in >> 16) & 0xFF, (in >> 24) & 0xFF);
     else s->nds->ReleaseScreen();
     lk.unlock();
+    if (solo) localClock(*s->nds);
     s->nds->RunFrame();
     lk.lock();
     void *top = nullptr, *bottom = nullptr;
@@ -255,13 +279,30 @@ void seatMain(Seat *s) {
   }
 }
 
-/** A seat's firmware: in a link session its own MAC and nickname; alone, the one melonDS DS (the fast player) generates
- *  with souldew's settings – melonDS's default MAC and the nickname "melonDS DS". */
-Firmware makeFirmware(int seat) {
+/** A seat's address in a link session: locally administered, unicast – the same on every peer, different between seats. */
+MacAddress seatMac(int seat) { return MacAddress{0x02, 0x50, 0x4b, 0x53, 0x44, static_cast<u8>(0x10 + seat)}; }
+
+/** "02:50:4B:53:44:10" → the address (nullopt when it isn't one). */
+std::optional<MacAddress> parseMac(const char *t) {
+  unsigned b[6];
+  if (!t || sscanf(t, "%2x:%2x:%2x:%2x:%2x:%2x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6 || strlen(t) != 17) return std::nullopt;
+  MacAddress m;
+  for (int i = 0; i < 6; i++) m[i] = static_cast<u8>(b[i]);
+  m[0] &= 0xFC; // (unicast – as melonDS DS has it)
+  return m;
+}
+std::string macText(const u8 *m) {
+  char b[18];
+  snprintf(b, sizeof b, "%02X:%02X:%02X:%02X:%02X:%02X", m[0], m[1], m[2], m[3], m[4], m[5]);
+  return b;
+}
+
+/** A seat's firmware with `mac`: in a link session the seat's nickname; alone, what melonDS DS (the fast player) generates
+ *  with souldew's settings – the nickname "melonDS DS" (and this computer's MAC). */
+Firmware makeFirmware(int seat, const MacAddress &mac) {
   Firmware fw(0);
   auto &h = fw.GetHeader();
-  // a locally administered unicast MAC per seat: same on every peer, different between seats
-  if (!solo) h.MacAddr = MacAddress{0x02, 0x50, 0x4b, 0x53, 0x44, static_cast<u8>(0x10 + seat)};
+  h.MacAddr = mac;
   auto &u = fw.GetEffectiveUserData();
   char name[11];
   snprintf(name, sizeof name, solo ? "melonDS DS" : "souldew%d", seat + 1);
@@ -309,14 +350,77 @@ void *padRom(void *rom, size_t *len) {
   return b;
 }
 
+/** The address a console uses: what its game set the chip up with, or – not yet – its firmware's. */
+MacAddress macOf(const Seat &s) {
+  MacAddress m;
+  memcpy(m.data(), s.nds->Wifi.GetMAC(), 6);
+  if (std::all_of(m.begin(), m.end(), [](u8 b) { return b == 0; })) m = s.firmwareMac;
+  return m;
+}
+
+/** Seat `i`'s console: booted from its battery save with `mac` in its firmware, then (`state`) its running game. */
+bool buildSeat(int i, const struct link_seat_config &cfg, bool state, const MacAddress &mac, const struct tm &tm) {
+  Seat &s = seats[i];
+  s.index = i;
+  s.video.assign(256 * 384, 0);
+  s.connected = false;
+  size_t romLen = 0;
+  void *rom = host_read_file(cfg.rom, &romLen);
+  if (!rom) { host_log("ds: can't read %s", cfg.rom); return false; }
+  rom = padRom(rom, &romLen);
+  NDSArgs args{};
+  args.Firmware = makeFirmware(i, mac);
+  s.firmwareMac = mac;
+  // the JIT only alone: its timing differs from the interpreter's, and every peer of a link session must compute the
+  // same (melonDS DS's settings: no fast memory)
+  if (solo) args.JIT = JITArgs{32, true, true, false};
+  else args.JIT = std::nullopt;
+  s.nds = std::make_unique<LinkNDS>(std::move(args), &s);
+  if (solo) { // (the fast player's software renderer: the 3D picture on a thread of its own)
+    RendererSettings rs{1, true, false, false};
+    s.nds->GetRenderer().SetRenderSettings(rs);
+  }
+  NDSCart::NDSCartArgs cart{};
+  if (cfg.save && cfg.save_len) {
+    cart.SRAM = std::make_unique<u8[]>(cfg.save_len);
+    memcpy(cart.SRAM.get(), cfg.save, cfg.save_len);
+    cart.SRAMLength = static_cast<u32>(cfg.save_len);
+  }
+  auto c = NDSCart::ParseROM(static_cast<const u8 *>(rom), static_cast<u32>(romLen), &s, std::move(cart));
+  free(rom);
+  if (!c) { host_log("ds: %s is not a DS game melonDS can load", cfg.rom); return false; }
+  s.nds->SetNDSCart(std::move(c));
+  s.nds->Reset();
+  if (s.nds->NeedsDirectBoot()) s.nds->SetupDirectBoot("game.nds");
+  s.nds->RTC.SetDateTime(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
+  s.nds->Start();
+  const u8 *sv = s.nds->GetNDSSave();
+  s.sram.assign(sv, sv + s.nds->GetNDSSaveLength());
+  if (state) { // the player's running game (melonDS DS's state: melonDS's own format)
+    std::vector<u8> copy(cfg.state, cfg.state + cfg.state_len); // (Savestate reads from a buffer it may touch)
+    Savestate ss(copy.data(), static_cast<u32>(copy.size()), false);
+    if (!s.nds->DoSavestate(&ss) || ss.Error) { host_log("ds: seat %d: state not loadable", i); return false; }
+    const u8 *v = s.nds->GetNDSSave(); // (the battery save came back with the cartridge's state)
+    if (v) s.sram.assign(v, v + s.nds->GetNDSSaveLength());
+    // a game in the middle of its wireless (standing in the Union Room alone): melonDS powers the chip on from the
+    // state without telling the platform (MP_Begin) – without this the console would never hear the others
+    s.connected = s.nds->WifiOn();
+  }
+  s.base = s.nds->Now(); // (every console's session clock starts at 0, at its frame end)
+  s.t = 0;
+  s.st = St::Done;
+  return true;
+}
+
 bool d_open(const struct link_open *o) {
   const int n = o->n;
   if (n < 1 || n > LINK_MAX_SEATS) return false;
   nseats = n;
   solo = o->solo;
+  clockSecs = o->solo ? o->clock_s : 0;
   // the consoles' clock: a link session's agreed start (UTC, the same on every peer); alone, the computer's local time
   // (as melonDS DS sets it)
-  const time_t secs = solo ? time(nullptr) : static_cast<time_t>(o->rtc_ms / 1000);
+  const time_t secs = solo ? time(nullptr) + static_cast<time_t>(clockSecs) : static_cast<time_t>(o->rtc_ms / 1000);
   struct tm tm;
 #ifdef _WIN32
   if (solo) localtime_s(&tm, &secs);
@@ -325,55 +429,42 @@ bool d_open(const struct link_open *o) {
   if (solo) localtime_r(&secs, &tm);
   else gmtime_r(&secs, &tm);
 #endif
-  for (int i = 0; i < n; i++) {
-    const struct link_seat_config &cfg = o->seats[i];
-    Seat &s = seats[i];
-    s.index = i;
-    s.video.assign(256 * 384, 0);
-    size_t romLen = 0;
-    void *rom = host_read_file(cfg.rom, &romLen);
-    if (!rom) { host_log("ds: can't read %s", cfg.rom); return false; }
-    rom = padRom(rom, &romLen);
-    NDSArgs args{};
-    args.Firmware = makeFirmware(i);
-    // the JIT only alone: its timing differs from the interpreter's, and every peer of a link session must compute the
-    // same (melonDS DS's settings: no fast memory)
-    if (solo) args.JIT = JITArgs{32, true, true, false};
-    else args.JIT = std::nullopt;
-    s.nds = std::make_unique<LinkNDS>(std::move(args), &s);
-    if (solo) { // (the fast player's software renderer: the 3D picture on a thread of its own)
-      RendererSettings rs{1, true, false, false};
-      s.nds->GetRenderer().SetRenderSettings(rs);
+  if (solo) {
+    const std::optional<MacAddress> mac = parseMac(o->mac); // (this computer's – the fast player's; else melonDS's default)
+    if (!buildSeat(0, o->seats[0], o->seats[0].state != nullptr, mac.value_or(DEFAULT_MAC), tm)) return false;
+  } else {
+    // Wireless addresses (ticket #76). A running game keeps the address it read from its firmware when it started (in
+    // the chip, in the frames it builds, in its own memory – it never reads the firmware again, and rewriting it hangs
+    // Black/White's wireless). Two consoles with one address see each other's chat messages in the Union Room but not
+    // each other – up to souldew 3.0.1 every fast player started its games with melonDS's default. So: the running
+    // games first, each keeping its address; one whose address an earlier seat already has starts from its battery
+    // save instead. Every console that boots gets a per-seat address no running game has. Every peer decides the same
+    // from the same states.
+    std::vector<MacAddress> taken;
+    bool boot[LINK_MAX_SEATS] = {false};
+    for (int i = 0; i < n; i++) {
+      if (!o->seats[i].state) { boot[i] = true; continue; }
+      if (!buildSeat(i, o->seats[i], true, seatMac(i), tm)) return false;
+      const MacAddress m = macOf(seats[i]);
+      if (std::find(taken.begin(), taken.end(), m) != taken.end()) {
+        host_log("ds: seat %d: its running game has the same wireless address as an earlier seat (%s) – the consoles couldn't see each other; it starts from its battery save", i, macText(m.data()).c_str());
+        // (the page tells that seat's player: their game jumped back to their last in-game save – linksession.mjs)
+        host_event("{\"event\":\"dsRestarted\",\"seat\":%d}", i);
+        seats[i].nds.reset();
+        boot[i] = true;
+        continue;
+      }
+      taken.push_back(m);
+      host_log("ds: seat %d: wireless address %s (its running game's)", i, macText(m.data()).c_str());
     }
-    NDSCart::NDSCartArgs cart{};
-    if (cfg.save && cfg.save_len) {
-      cart.SRAM = std::make_unique<u8[]>(cfg.save_len);
-      memcpy(cart.SRAM.get(), cfg.save, cfg.save_len);
-      cart.SRAMLength = static_cast<u32>(cfg.save_len);
+    for (int i = 0, spare = LINK_MAX_SEATS; i < n; i++) {
+      if (!boot[i]) continue;
+      MacAddress m = seatMac(i); // (taken by a running game – one that linked before as this seat: another one)
+      while (std::find(taken.begin(), taken.end(), m) != taken.end()) m = seatMac(spare++);
+      if (!buildSeat(i, o->seats[i], false, m, tm)) return false;
+      taken.push_back(m);
+      host_log("ds: seat %d: wireless address %s (%s)", i, macText(m.data()).c_str(), o->seats[i].state ? "its own instead – from its battery save" : "the seat's");
     }
-    auto c = NDSCart::ParseROM(static_cast<const u8 *>(rom), static_cast<u32>(romLen), &s, std::move(cart));
-    free(rom);
-    if (!c) { host_log("ds: %s is not a DS game melonDS can load", cfg.rom); return false; }
-    s.nds->SetNDSCart(std::move(c));
-    s.nds->Reset();
-    if (s.nds->NeedsDirectBoot()) s.nds->SetupDirectBoot("game.nds");
-    s.nds->RTC.SetDateTime(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec);
-    s.nds->Start();
-    const u8 *sv = s.nds->GetNDSSave();
-    s.sram.assign(sv, sv + s.nds->GetNDSSaveLength());
-    if (cfg.state) { // the player's running game (melonDS DS's state: melonDS's own format)
-      std::vector<u8> copy(cfg.state, cfg.state + cfg.state_len); // (Savestate reads from a buffer it may touch)
-      Savestate ss(copy.data(), static_cast<u32>(copy.size()), false);
-      if (!s.nds->DoSavestate(&ss) || ss.Error) { host_log("ds: seat %d: state not loadable", i); return false; }
-      const u8 *v = s.nds->GetNDSSave(); // (the battery save came back with the cartridge's state)
-      if (v) s.sram.assign(v, v + s.nds->GetNDSSaveLength());
-      // a game in the middle of its wireless (standing in the Union Room alone): melonDS powers the chip on from the
-      // state without telling the platform (MP_Begin) – without this the console would never hear the others
-      s.connected = s.nds->WifiOn();
-    }
-    s.base = s.nds->Now(); // (every console's session clock starts at 0, at its frame end)
-    s.t = 0;
-    s.st = St::Done;
   }
   for (int i = 0; i < n; i++) seats[i].thread = std::thread(seatMain, &seats[i]);
   host_log("ds: %d console(s), FreeBIOS + generated firmware, %s", n, solo ? "JIT" : "interpreter");

@@ -43,7 +43,9 @@ const PATTERNS = [
 // a bare 64-hex string is what a Live runs token looks like (and a SHA-256): nothing that ships may hold one but these
 // (the tests compare against known hashes and make their tokens at run time)
 const HEX64 = /\b[a-f0-9]{64}\b/i;
-const HEX_OK = new Set(['server/lib/toolchain.mjs']); // the pinned SHA-256 of a download (a checksum, public)
+// the pinned SHA-256 of a download (a checksum, public); the SHA-256 that recognises Azahar's built-in key blob in a 3DS
+// core (build-ctr.mjs --check refuses such a core – a fingerprint, not a secret; scripts/ only, nothing that ships)
+const HEX_OK = new Set(['server/lib/toolchain.mjs', 'scripts/ctrkeys.mjs']);
 
 test('no credentials anywhere in the app, the scripts or the tests', () => {
   const hits = [];
@@ -59,7 +61,10 @@ test('Live runs: the bot’s address is one public constant, the app has no secr
   // (both of its addresses: the bot's own domain, and the workers.dev one it falls back to)
   for (const host of [['souldew-discord-bot', 'sweeparena'].join('.'), ['api', 'souldew', 'app'].join('.')]) {
     const holders = files().filter((f) => readFileSync(f, 'utf8').includes(host));
-    assert.deepEqual(holders.map(rel), ['server/lib/liveruns.mjs'], host);
+    // (the bot's domain also in package.json: updates.countFeed, the counted update feed the Electron updater reads –
+    // shared/update.mjs feedUrlsFrom; GitHub stays the fallback)
+    const allowed = host.startsWith('api.') ? ['package.json', 'server/lib/liveruns.mjs'] : ['server/lib/liveruns.mjs'];
+    assert.deepEqual(holders.map(rel), allowed, host);
   }
   for (const f of ['server/lib/liveruns.mjs', 'shared/liveruns.mjs', 'web/lib/liveshare.mjs', 'web/lib/livecard.mjs', 'web/views/liveshare.mjs']) {
     const src = readFileSync(join(ROOT, f), 'utf8');

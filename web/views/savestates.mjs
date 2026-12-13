@@ -52,14 +52,24 @@ export async function describeState(id, slot, shot, info) {
 }
 
 /**
+ * The browser emulator's Game Boy core (web/player.html): mGBA since 3.0.2. Its Gambatte before saved states without a
+ * core id – for a Game Boy game a state without one is Gambatte's.
+ */
+export const BROWSER_GB_CORE = 'mgba-gb';
+
+/**
  * Why a save state can't be loaded with the running core (null: it can). A state only loads into the emulator – and, for
- * the Game Boy, the console model – that made it. States of the older Game Boy player (Gambatte) stay where they are.
+ * the Game Boy, the console model – that made it. States of the older Game Boy players (Gambatte: the fast player's
+ * before 3.0, the browser emulator's before 3.0.2) stay where they are.
  */
 export function otherCoreText(stateCore, core) {
   if ((stateCore || '') === (core || '')) return null;
-  if (stateCore === 'gambatte-native') return t('states.oldGb', 'This savestate was made with the previous Game Boy emulator – your in-game saves are unaffected');
+  if (stateCore === 'gambatte-native' || (core === BROWSER_GB_CORE && !stateCore)) return t('states.oldGb', 'This savestate was made with the previous Game Boy emulator – your in-game saves are unaffected');
   const sameboy = /^sameboy-(dmg-)?native$/;
   if (sameboy.test(stateCore || '') && sameboy.test(core || '')) return t('states.otherGbLook', 'Made with the other Game Boy look – switch Settings › Play › Game Boy look to load it');
+  // (ticket #64: the fast player didn't start – an antivirus took its files – so the game runs in the browser emulator,
+  // which can't read the fast player's states; the in-game save is fine)
+  if (/-native$/.test(stateCore || '') && (!core || core === BROWSER_GB_CORE)) return t('states.fastPlayerOff', 'Made with the fast player, but the game runs in the browser emulator right now – the fast player didn’t start (Settings › Play). Your in-game save is fine: start the game and pick Continue.');
   return t('states.otherCore', 'Made with another emulator core – can’t be loaded here');
 }
 

@@ -190,6 +190,28 @@ test('readMusicInfo (HGSS): song number, map, the map header’s music; a song n
   assert.equal(readMusicInfo(maps, 'heartgold_us', at(60, 7)).expected, 'm1018', 'New Bark Town by its map');
 });
 
+test('readMusicInfo (Black/White, Black 2/White 2): the song number behind the static pointer – battles included', () => {
+  // White: [0x02146268] → the sound object, +0x2C → the BGM player, +8 the song – checked live (ROM matrix, 02.12.):
+  // Nuvema Town 1018, Juniper's lab 1064, Route 1 1037, the rival battle 1133, a wild battle 1128
+  const w = maps.games.white_us;
+  const at = (game, base, seq) => bus({ [base]: le32(0x0224f76c), [0x0224f76c + 0x2c]: le32(0x02258248), [0x02258248 + 8]: [seq & 0xff, seq >> 8] });
+  assert.deepEqual(w.musicPtr, ['0x02146268', '0x2C', '0x8']);
+  assert.deepEqual(readMusicInfo(maps, 'white_us', at('white_us', 0x02146268, 1037)), { song: 'm1037', map: null, expected: null, playing: true, own: false });
+  assert.equal(readMusicKey(maps, 'white_us', at('white_us', 0x02146268, 1133)), 'm1133', 'a battle');
+  for (const id of ['black_us', 'white_us', 'black2_us', 'white2_us']) {
+    const m = maps.games[id];
+    assert.equal(m.gen, 5, id);
+    assert.equal(m.musicPlaying, true, id);
+    assert.equal(readMusicKey(maps, id, at(id, Number(m.musicPtr[0]), 1018)), 'm1018', id);
+  }
+  // not set up yet (pointers zero – the title screen), a pointer out of RAM, a number out of the BGM range: no song
+  assert.equal(readMusicKey(maps, 'white_us', bus({})), null);
+  assert.equal(readMusicKey(maps, 'white_us', bus({ 0x02146268: le32(0x08000000) })), null);
+  assert.equal(readMusicKey(maps, 'white_us', at('white_us', 0x02146268, 7)), null);
+  // another language (searched for, its addresses unknown): none, as before
+  assert.equal(readMusicKey(maps, 'white_us~IRAD', at('white_us', 0x02146268, 1037)), null);
+});
+
 /** Feeds a tracker `n` readings of the same info and returns the last key. */
 const feedKeys = (t, info, n = 12, battle = false) => {
   let k;

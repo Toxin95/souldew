@@ -5,10 +5,12 @@
 //   { version: '2.1.0', notes: '…', url: 'https://…/souldew-2.1.0-arm64.dmg',
 //     sha256: '<64 hex>', size: 123456789, minVersion?: '2.0.0', page?: 'https://…', pubDate?: '…',
 //     assets?: { 'win32-x64': { name: 'souldew-2.1.0-win-x64-setup.exe', url: 'https://…', sha256: '<64 hex>', size: 98765432 },
-//                'linux-x64': { name: 'souldew-2.1.0-linux-x86_64.AppImage', url: 'https://…', sha256: '<64 hex>', size: 123456789 } },
+//                'linux-x64': { name: 'souldew-2.1.0-linux-x86_64.AppImage', url: 'https://…', sha256: '<64 hex>', size: 123456789 },
+//                'darwin-x64': { name: 'souldew-3.0.1-x64.dmg', url: 'https://…', sha256: '<64 hex>', size: 123456789 } },
 //     sig?: '<base64 Ed25519 signature of canonicalFeed(feed)>' }
-// The top-level url/sha256/size are the macOS DMG – that is all souldew ≤ 2.0 knows. Other platforms live in
-// `assets` (Windows added in 2.1, Linux after it): older apps ignore unknown fields and unknown `assets` keys, and the
+// The top-level url/sha256/size are the Apple Silicon (arm64) DMG – that is all souldew ≤ 2.0 knows, and every macOS
+// app before the Intel build is an arm64 one. Other platforms live in `assets` (Windows added in 2.1, Linux after it,
+// the Intel Mac DMG with 3.0.1): older apps ignore unknown fields and unknown `assets` keys, and the
 // signature covers every field, `assets` included, so the same signed latest.json serves all of them
 // (test/update.test.mjs runs the 2.0.0 and 2.1.0 code against such a feed).
 
@@ -102,7 +104,7 @@ export function validateFeed(feed, { allowLocal = false } = {}) {
  * Platforms with an `assets` entry: what file type each one installs from (compared case-insensitively). Linux updates
  * itself from the AppImage; a .deb install is pointed to the download page instead (it can't replace itself).
  */
-export const ASSET_PLATFORMS = { 'win32-x64': 'exe', 'win32-arm64': 'exe', 'linux-x64': 'appimage', 'linux-arm64': 'appimage' };
+export const ASSET_PLATFORMS = { 'win32-x64': 'exe', 'win32-arm64': 'exe', 'linux-x64': 'appimage', 'linux-arm64': 'appimage', 'darwin-x64': 'dmg' };
 
 /** 'win32-x64' / 'linux-x64' for this platform / architecture (process.platform, process.arch). */
 export const platformKey = (platform, arch) => `${platform}-${arch}`;
@@ -131,11 +133,13 @@ function validateAssets(assets, { allowLocal }) {
 }
 
 /**
- * The download for this platform: { url, sha256, size, name } – the DMG (top level) on macOS, the `assets` entry
- * elsewhere – or null when the release has nothing for it (e.g. a macOS-only release seen from Windows).
+ * The download for this platform: { url, sha256, size, name } – the arm64 DMG (top level) on an Apple Silicon Mac, the
+ * `assets` entry elsewhere (the Intel Mac: 'darwin-x64') – or null when the release has nothing for it (e.g. a
+ * macOS-only release seen from Windows). An Intel app never falls back to the top level: that DMG can't run on its Mac.
  */
 export function assetFor(feed, platform, arch) {
   if (!feed) return null;
+  if (platform === 'darwin' && arch === 'x64') return feed.assets?.[platformKey(platform, arch)] || null;
   if (platform === 'darwin') {
     let name = null;
     try {
@@ -190,6 +194,32 @@ export function feedUrlFrom(updates = {}) {
     return tpl.replaceAll('{repo}', repo);
   }
   return tpl;
+}
+
+/**
+ * The addresses one update check tries, in order. With `updates.countFeed` (souldew's own server – the bot, package.json) that
+ * comes first: it hands out the very same signed latest.json (fetched from the GitHub release) and on the way counts the
+ * check – per day only version · system · arch · whether it was the check at start, no IP, no id (docs/PRIVACY.md ›
+ * "Update checks"). The update check itself is needed for updates, so counting it needs no extra consent. The GitHub
+ * feed stays the fallback: a server that can't be reached, answers with an error or a feed that doesn't verify never
+ * stops an update.
+ * @param {object} updates the package.json "updates" block
+ * @param {{ version?: string, platform?: string, arch?: string, start?: boolean }} ctx
+ */
+export function feedUrlsFrom(updates = {}, { version = '', platform = '', arch = '', start = false } = {}) {
+  const github = feedUrlFrom(updates);
+  const tpl = typeof updates.countFeed === 'string' ? updates.countFeed.trim() : '';
+  const os = { darwin: 'mac', win32: 'win', linux: 'linux' }[platform] || 'other';
+  const clean = (v, re) => (re.test(String(v)) ? String(v) : 'unknown');
+  let counted = null;
+  if (tpl) {
+    counted = tpl
+      .replaceAll('{version}', encodeURIComponent(clean(version, /^\d+\.\d+\.\d+[\w.-]{0,24}$/)))
+      .replaceAll('{os}', os)
+      .replaceAll('{arch}', clean(arch, /^(x64|arm64|ia32|arm)$/))
+      .replaceAll('{k}', start ? 'start' : 'poll');
+  }
+  return [counted, github].filter(Boolean);
 }
 
 /** Stable JSON: object keys sorted at every level, no whitespace. */

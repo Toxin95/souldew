@@ -1,6 +1,7 @@
 // An opt-in trace of the launch animation's frame timing (views/launchstage.mjs): every frame's rAF timestamp with the
 // animation's own time, the long tasks and the long animation frames (with the scripts Chromium blames for them) from
-// the stage's mount to the hand-over and a moment after it – so a hitch can be put on the thing that caused it.
+// the stage's mount to the hand-over and a moment after it – so a hitch can be put on the thing that caused it – and,
+// where the driver can tell, the GPU's own time for each of the animation's frames.
 // Off unless asked for: localStorage `sl-launch-trace` = '1' (or globalThis.__launchTrace = true). Read the last one
 // from launchStats.last.trace (launchstage.mjs) – recordings and scripts only, never shown, never sent.
 
@@ -53,12 +54,42 @@ export function startTrace(t0) {
     style: Math.round(e.styleAndLayoutStart ? e.startTime + e.duration - e.styleAndLayoutStart : 0),
     scripts: (e.scripts || []).filter((x) => x.duration >= 1).map((x) => ({ d: Math.round(x.duration), inv: x.invoker, src: (x.sourceURL || '').replace(/^.*?\/\/[^/]+/, ''), fn: x.sourceFunctionName || '', at: x.sourceCharPosition, win: x.windowAttribution })),
   }));
+  // the GPU's own time per animation frame, where the driver can tell (EXT_disjoint_timer_query_webgl2): [ms since mount, ms]
+  const gpu = [];
+  let timer = null; // { gl, ext, open: [[query, at]] }
+  const gpuPoll = () => {
+    if (!timer) return;
+    const { gl, ext, open } = timer;
+    if (gl.getParameter(ext.GPU_DISJOINT_EXT)) { open.forEach(([q]) => gl.deleteQuery(q)); open.length = 0; return; }
+    while (open.length && gl.getQueryParameter(open[0][0], gl.QUERY_RESULT_AVAILABLE)) {
+      const [q, at] = open.shift();
+      gpu.push([at, Math.round(gl.getQueryParameter(q, gl.QUERY_RESULT) / 1e5) / 10]);
+      gl.deleteQuery(q);
+    }
+  };
   let raf = 0;
-  const loop = (now) => { frames.push(rel(now)); raf = requestAnimationFrame(loop); };
+  const loop = (now) => { frames.push(rel(now)); gpuPoll(); raf = requestAnimationFrame(loop); };
   raf = requestAnimationFrame(loop);
   let ended = false;
   return {
     anim(now, t, note = '', work = 0) { anim.push([rel(now), Math.round(t), note, Math.round(work * 10) / 10]); },
+    /** around one frame's drawing on `gl` (a WebGL 2 context): its GPU time goes into `gpu` once the GPU knows it */
+    gpuStart(gl) {
+      if (timer === null) {
+        let ext = null;
+        try { ext = gl?.getExtension?.('EXT_disjoint_timer_query_webgl2') || null; } catch { ext = null; }
+        timer = ext ? { gl, ext, open: [] } : false;
+      }
+      if (!timer || timer.cur) return;
+      timer.cur = gl.createQuery();
+      gl.beginQuery(timer.ext.TIME_ELAPSED_EXT, timer.cur);
+    },
+    gpuEnd(now) {
+      if (!timer?.cur) return;
+      timer.gl.endQuery(timer.ext.TIME_ELAPSED_EXT);
+      timer.open.push([timer.cur, rel(now)]);
+      timer.cur = null;
+    },
     mark(what) { marks.push([what, rel(performance.now())]); },
     end(after, done) {
       if (ended) return;
@@ -67,17 +98,19 @@ export function startTrace(t0) {
       setTimeout(() => {
         cancelAnimationFrame(raf);
         for (const [o, fn] of obs) { try { o.takeRecords().forEach(fn); o.disconnect(); } catch { /* gone */ } }
+        try { gpuPoll(); } catch { /* the scene's context is gone */ }
         const gaps = (list) => list.slice(1).map((f, i) => f - list[i]);
         const endAt = marks.find((m) => m[0] === 'end')[1];
         const animStart = anim.length ? anim[0][0] : endAt;
         done({
           origin: Math.round(performance.timeOrigin + t0), // the mount on the wall clock (to line up other pages' timings)
-          frames, anim, marks, tasks, loafs,
+          frames, anim, marks, tasks, loafs, gpu,
           stats: {
             anim: frameStats(gaps(anim.map((f) => f[0]))), // the animation's own frames
             setup: frameStats(gaps(frames.filter((f) => f <= animStart))), // the page's frames before its first one
             handoff: frameStats(gaps(frames.filter((f) => f >= endAt - 200))), // the last 200 ms and `after` ms of the game
             all: frameStats(gaps(frames)),
+            gpu: frameStats(gpu.map((g) => g[1])), // the GPU's ms per animation frame (n 0: the driver can't tell)
           },
         });
       }, after);

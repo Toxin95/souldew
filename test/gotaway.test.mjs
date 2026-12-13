@@ -12,7 +12,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { findEntry, readLiveParty, readLiveBattle, playerBattle, LiveTables } from '../shared/live/parse.mjs';
 import { encryptPK4 } from '../shared/gen4save.mjs';
-import { MissedTracker, MISSED_WAIT, MISSED_WAIT_3DS, missedWait, MAX_WAITING, openQuestions, queueQuestions, dropQuestion, wildBattle } from '../web/lib/missed.mjs';
+import { MissedTracker, MISSED_WAIT, MISSED_WAIT_3DS, missedWait, MAX_WAITING, openQuestions, queueQuestions, dropQuestion, wildBattle, RESUME_MS, RECHECK_LEAD, RECHECK_READS, RECHECK_HOLD } from '../web/lib/missed.mjs';
 
 const ROOT = new URL('../', import.meta.url).href;
 registerHooks({
@@ -91,6 +91,56 @@ test('a catch counts for its battle until the battle after it is over – told b
   const w = play(tr4, [[wild(399), 6], [null, 2], [wild(396), 6], [null, 2]], 1000);
   tr4.newMon(w + 60000, 399);
   assert.equal(tr4.caughtAt(tr4.records[0]), 0);
+});
+
+test('a battle that flickers off for a moment and comes back with the same opponent is one battle – no "not caught" question in the middle of it (#21)', () => {
+  const tr = new MissedTracker();
+  // Route 19, a wild Hoppip at 15/15; a ball breaks – two readings without a battle (a flag read mid-swap), then it's back
+  let t = play(tr, [[wild(187, 15), 6], [null, 2], [wild(187, 15), 10]], 1000);
+  assert.deepEqual(tr.records, [], 'no record: it never ended');
+  assert.ok(tr.fighting);
+  t += 60000;
+  assert.deepEqual(tr.due(t), []);
+  // … and once it really ends, it is asked about once – with the time it began
+  t = play(tr, [[null, 1]], t);
+  t += MISSED_WAIT;
+  const due = tr.due(t);
+  assert.equal(due.length, 1);
+  assert.equal(due[0].from, 1000);
+  // a new encounter of the same species comes later than that – or at full HP: two battles, two questions
+  const tr2 = new MissedTracker();
+  let u = play(tr2, [[wild(399, 10), 6], [null, Math.ceil(RESUME_MS / 700) + 1], [wild(399, 10), 6], [null, 1]], 1000);
+  assert.equal(tr2.due(u + MISSED_WAIT).length, 2, 'later than RESUME_MS');
+  const tr3 = new MissedTracker();
+  u = play(tr3, [[wild(399, 10), 6], [null, 1], [wild(399, 14), 6], [null, 1]], 1000);
+  assert.equal(tr3.due(u + MISSED_WAIT).length, 2, 'more HP than the opponent had: another Pokémon');
+  // another species right away: another battle
+  const tr4 = new MissedTracker();
+  u = play(tr4, [[wild(399), 6], [null, 1], [wild(396), 6], [null, 1]], 1000);
+  assert.deepEqual(tr4.due(u + MISSED_WAIT).map((r) => r.foe.species), [399, 396]);
+});
+
+test('a battle the reader only took off the panel because nothing changed in it (no battle flag yet – `unsure`) is never asked about (#21)', () => {
+  const tr = new MissedTracker();
+  let t = play(tr, [[wild(187, 15), 6]], 1000);
+  assert.equal(tr.see(null, t, R201, { unsure: true }), null, 'no record');
+  assert.equal(tr.fighting, false);
+  t += 120000;
+  assert.deepEqual(tr.due(t), []);
+  // the next battle that ends for sure is asked about as usual
+  t = play(tr, [[wild(396), 6]], t);
+  assert.equal(tr.see(null, t, R201, { unsure: false })?.foe.species, 396);
+  assert.equal(tr.due(t + MISSED_WAIT).length, 1);
+});
+
+test('the Pokémon asked about is the one most readings showed – not a stray last reading (a party left in the heap)', () => {
+  const tr = new MissedTracker();
+  let t = play(tr, [[wild(504, 8), 12], [wild(506, 19), 1]], 1000);
+  const r = tr.see(null, t, R201);
+  assert.equal(r.foe.species, 504);
+  t += MISSED_WAIT;
+  tr.newMon(t - 5000, 504);
+  assert.ok(tr.caughtAt(r), 'and its catch is found by its species');
 });
 
 test('wild or trainer: one stray reading decides nothing (Gen 4 guesses it from the battle\'s heap copies)', () => {
@@ -462,4 +512,57 @@ test('#80 end to end: Platinum in another language (no battle flag), Bidoof fled
   assert.equal(tr.records.length, 1);
   assert.equal(tr.records[0].here, null, '2.8.2 asked about Route 202 here');
   assert.equal(tr.records[0].placeLost, true);
+});
+
+test('ticket #98 (3DS): the question waits for a fresh search for the team – started near its time, done, its reads in', () => {
+  const X3 = { gen: 6, id: 330, name: 'Route 3' };
+  const tr = new MissedTracker({ wait: MISSED_WAIT_3DS });
+  const pancham = { kind: 'wild', enemy: { species: 674, level: 8, hp: 21, maxHp: 21 }, active: null };
+  const end = play(tr, [[pancham, 6], [null, 1]], 0, X3) - 700; // the poll that saw the battle end
+  assert.equal(tr.records.length, 1);
+  const r = tr.records[0];
+  assert.equal(r.end, end);
+  // no re-check wanted until RECHECK_LEAD before the question's time
+  assert.equal(tr.recheckFrom(end + MISSED_WAIT_3DS - RECHECK_LEAD - 1), 0);
+  const from = end + MISSED_WAIT_3DS - RECHECK_LEAD;
+  assert.equal(tr.recheckFrom(from + 500), from);
+  // the search at the battle's end (before the catch was in the party) isn't the one the question waits for
+  const check = { can: true, start: end + 1000, done: end + 7000 };
+  const due = end + MISSED_WAIT_3DS;
+  assert.deepEqual(tr.due(due, check), [], 'held: no search near its time yet');
+  // a search began after the re-check moment and is still running: held
+  check.start = from + 1000;
+  check.done = end + 7000;
+  assert.deepEqual(tr.due(due + 500, check), []);
+  // it ended – the reads after it come first
+  check.done = due + 1000;
+  assert.deepEqual(tr.due(due + 1000 + RECHECK_READS - 1, check), []);
+  assert.deepEqual(tr.due(due + 1000 + RECHECK_READS, check).map((x) => x.id), [r.id]);
+  // the catch showed after all meanwhile: no re-check wanted (and openQuestions drops it)
+  const tr2 = new MissedTracker({ wait: MISSED_WAIT_3DS });
+  const e2 = play(tr2, [[pancham, 6], [null, 1]], 0, X3) - 700;
+  tr2.newMon(e2 + 30000, 674);
+  assert.equal(tr2.recheckFrom(e2 + MISSED_WAIT_3DS), 0);
+  // a search that can't run (no place sign, Gen 7, another player): never held for long, and nothing to wait for
+  // where the party isn't searched for at all
+  const tr3 = new MissedTracker({ wait: MISSED_WAIT_3DS });
+  const e3 = play(tr3, [[pancham, 6], [null, 1]], 0, X3) - 700;
+  assert.deepEqual(tr3.due(e3 + MISSED_WAIT_3DS + RECHECK_HOLD - 1, { can: true }), []);
+  assert.equal(tr3.due(e3 + MISSED_WAIT_3DS + RECHECK_HOLD, { can: true }).length, 1);
+  const tr4 = new MissedTracker({ wait: MISSED_WAIT_3DS });
+  const e4 = play(tr4, [[pancham, 6], [null, 1]], 0, X3) - 700;
+  assert.equal(tr4.due(e4 + MISSED_WAIT_3DS, { can: false }).length, 1);
+  assert.equal(new MissedTracker().due(0).length, 0);
+});
+
+test('#78: a wild battle begun without a ball to throw is never asked about – one whose last ball was thrown in it is', () => {
+  const R101 = { gen: 6, id: 170, name: 'Route 101' };
+  const poochyena = (balls) => ({ kind: 'wild', enemy: { species: 261, level: 2, hp: 11, maxHp: 11 }, active: null, ...(balls ? { balls } : {}) });
+  const tr = new MissedTracker({ wait: MISSED_WAIT_3DS });
+  // Birch's rescue: no ball in the bag when it began
+  play(tr, [[poochyena('none'), 8], [null, 1]], 0, R101);
+  assert.equal(tr.records.length, 0);
+  // the last Poké Ball thrown in this one: the bag runs empty mid-battle – it got away all the same
+  play(tr, [[poochyena(), 4], [poochyena('none'), 4], [null, 1]], 60000, R101);
+  assert.equal(tr.records.length, 1);
 });

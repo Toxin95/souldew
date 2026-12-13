@@ -5,7 +5,8 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { readLiveParty, readLiveBattle, withBattleHp, findEntry, LiveTables } from '../shared/live/parse.mjs';
 import { encryptPK4 } from '../shared/gen4save.mjs';
-import { levelCapFor } from '../shared/routes.mjs';
+import { levelCapFor, hgssCaps } from '../shared/routes.mjs';
+import { levelCapOf } from '../shared/streamapi.mjs';
 
 // web/lib/run.mjs imports browser paths (/shared/…): map them onto the project folder.
 const ROOT = new URL('../', import.meta.url).href;
@@ -156,6 +157,30 @@ test('HGSS level caps: Falkner\'s ace is Pidgeotto Lv. 13, and marking him defea
   assert.equal(R.levelCap(d, HG3, 'p3').cap, 17);
   d.set('live:p2', { badges: 2, at: Date.now() });
   assert.equal(R.levelCap(d, HG3, 'p2').boss.key, 'whitney');
+});
+
+test('HGSS hacks: Definitive HG keeps its caps, any other hack on HeartGold/SoulSilver shows none instead of Definitive HG\'s (3.0.3)', () => {
+  const dhgPatch = { ...HG, patch: { name: 'Pokémon Definitive HeartGold', sha1: 'x', hackId: 'definitive-heartgold' }, game: { ...HG.game, hackId: 'definitive-heartgold' } };
+  const dhgOld = { ...HG, patch: { name: 'Pokemon Definitive HeartGold Patch.xdelta', sha1: 'y' } }; // a run from before patches carried an id
+  const dhgRom = { ...HG, game: { ...HG.game, hackId: 'definitive-heartgold' } }; // an already-patched ROM linked to it
+  const sacred = { ...HG, patch: { name: 'Sacred Gold.xdelta', sha1: 'z', hackId: 'sacred-gold' }, game: { ...HG.game, hackId: 'sacred-gold' } };
+  const storm = { ...HG, game: { ...HG.game, code: 'IPGE', hackId: 'storm-silver' } };
+  const named = { ...HG, game: { ...HG.game, hackName: 'My HG hack' } };
+  const unknownPatch = { ...HG, patch: { name: 'something.bps', sha1: 'w' } };
+  assert.deepEqual([HG, dhgPatch, dhgOld, dhgRom, sacred, storm, named, unknownPatch].map(hgssCaps),
+    ['vanilla', 'definitive', 'definitive', 'definitive', null, null, null, null]);
+  const d = mkDoc();
+  d.set('live:p1', { badges: 0, at: Date.now() });
+  assert.equal(R.levelCap(d, HG, 'p1').cap, 13, 'vanilla: Falkner\'s Pidgeotto');
+  for (const m of [dhgPatch, dhgOld, dhgRom]) assert.equal(R.levelCap(d, m, 'p1').cap, 15, 'Definitive HG: its own Falkner');
+  for (const m of [sacred, storm, named, unknownPatch]) {
+    assert.deepEqual(R.levelCap(d, m, 'p1'), { cap: null, boss: null }, 'no cap rather than Definitive HG\'s');
+    assert.equal(R.progression(d, m).find((x) => x.key === 'falkner').cap, null, 'the board lists the bosses without caps');
+    assert.ok(R.progression(d, m).some((x) => x.kind === 'area' && x.key === 'new-bark'), 'the route list stays (the map is the game\'s)');
+    assert.equal(levelCapOf(m, { levelCaps: 'warn' }, {}, 0), null, 'nor through the stream API');
+  }
+  assert.equal(levelCapOf(dhgPatch, { levelCaps: 'warn' }, {}, 0).cap, 15);
+  assert.equal(levelCapOf(HG, { levelCaps: 'warn' }, {}, 0).cap, 13);
 });
 
 // ---------------------------------------------------------------------------
@@ -338,6 +363,7 @@ test('"a missed encounter costs the whole pair" off: the partner’s catch is no
   d.set('enc:route-29:p1', { outcome: 'missed' });
   d.set('enc:route-29:p2', { outcome: 'caught', species: 16 });
   d.set('party:p2', ['route-29']);
+  d.set('live:p2', { source: 'live', party: [], at: Date.now() }); // (p2 is playing: a team read right now)
   const rd = { types: () => ['normal'], familyRoot: (id) => id };
   const failed = (doc) => R.checks(doc, HG, rd).some((c) => c.area === 'route-29' && c.level === 'error');
   assert.equal(failed(d), true);

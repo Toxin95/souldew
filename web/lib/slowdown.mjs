@@ -64,6 +64,10 @@ export class SlowWatch {
  *                a just-in-time compiler and runs DS games at full speed on computers where the built-in one can't
  * - 'graphics' – Windows and Linux: another graphics backend (Settings › About › Troubleshooting) – it helped players whose emulator
  *                stuttered with one of them
+ * - 'azahar'   – a 3DS game (souldew's own 3DS player): the Azahar app plays the same games with live tracking – and
+ *                can draw with OpenGL where Vulkan fails (NVIDIA on Windows, azahar#2819: the built-in player then
+ *                falls back to its Software renderer, far too slow on most PCs). The graphics backend tip isn't given
+ *                there: the 3DS host draws the game itself, the backend only shows its pictures
  * - 'power'    – always: plugged in / a performance power plan, other programs closed
  * Switching the DS core is no tip: DeSmuME needs as long per frame there as melonDS (Platinum, Route 201, M1:
  * 11.5–12.5 ms against 11.7–14.4 ms, with frame skipping 11.0–12.7 ms – not the factor of two such a PC lacks).
@@ -72,6 +76,7 @@ export class SlowWatch {
  * engine, and the graphics backend doesn't draw the game there); `nativeOff`: the fast player could take it.
  */
 export function slowTips({ system, backends = [], native = false, nativeOff = false }) {
+  if (system === '3ds') return ['azahar', 'power'];
   if (native) return ['power'];
   const tips = [];
   if (nativeOff) tips.push('native');

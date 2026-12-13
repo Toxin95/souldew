@@ -4,12 +4,19 @@
 // its ace level. "Cap with n badges" = the ace of the leader who gives badge n + 1; after the last badge the champion's
 // (the weakest champion team at least as strong as the Elite Four's).
 //
-// Only a clean result counts – exactly eight leaders, aces that rise with the badges, an Elite Four / champion above the
-// last leader – anything else is null (no cap shown rather than a wrong one). Gen 3 also says which flags are the
-// badges: the leaders' battle scripts set them (8 consecutive flags), which gives their order and lets the live reader
-// count badges (shared/live/parse.mjs).
+// Only a clean result counts – exactly eight leaders, the first one at level 8 or more, aces that rise with the badges,
+// an Elite Four / champion above the last leader – anything else is null (no cap shown rather than a wrong one). Gen 3
+// also says which flags are the badges: the leaders' battle scripts set them (8 consecutive flags), which gives their
+// order and lets the live reader count badges (shared/live/parse.mjs).
+//
+// A randomizer may rename the trainer classes ("Randomize trainer class names" – ticket #70: a randomized FireRed whose
+// "Leader" class was a route trainer's, cap 5 for "Gym 1"; the real leaders were "Chef"s). So Gen 3 finds its leaders
+// by the badge flags their scripts set, by trainer number – class names only to tell the Elite Four and the champion,
+// and only when the leaders' own class still reads "Leader" –, and retail Diamond/Pearl/Platinum by their class numbers.
 import { listNdsFiles, ndsFile, parseNarc } from '../nds.mjs';
+import { byteTable } from './charmap.mjs';
 import { gen4Messages, gen5Messages } from './romloc.mjs';
+import { baseCodeOf, hackProfile } from '../hackprofiles.mjs';
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -31,14 +38,19 @@ export function bossKind(name) {
 
 /**
  * The caps from a list of boss trainers: [{ id, kind, name, ace, badge? }] (badge: 0-based, where the game says which
- * badge the leader gives). Each leader counts once (its weakest team: the first fight); `expect` leaders.
+ * badge the leader gives). Each leader counts once (its weakest team: the first fight); `expect` leaders. `sure`: the
+ * leaders are known by more than their class name (badge flags, class numbers) – a first leader below level 8 is then
+ * a randomizer's level change (−50 %), not a route trainer.
  * → { caps: [ace for 0 … n-1 badges], leaders: [names], final: { name, cap } | null } or { why } when it isn't clean.
  */
-export function capsFrom(bosses, { expect = 8 } = {}) {
+export function capsFrom(bosses, { expect = 8, sure = false } = {}) {
+  // (a boss is one person by `key` where the caller knows better than the name: a badge, a class number – randomized
+  // trainer names may give two leaders one name)
+  const keyOf = (b) => b.key ?? plain(b.name);
   const first = (list) => {
     const by = new Map();
     for (const b of list) {
-      const k = plain(b.name);
+      const k = keyOf(b);
       if (!k || !(b.ace >= 2 && b.ace <= 100)) continue;
       const cur = by.get(k);
       if (!cur || b.ace < cur.ace) by.set(k, b);
@@ -50,18 +62,26 @@ export function capsFrom(bosses, { expect = 8 } = {}) {
   // a leader with teams of a few levels apart (Unbound's difficulty settings – a rematch is far stronger): which one
   // the player meets isn't known
   for (const l of leaders) {
-    const near = new Set(bosses.filter((b) => b.kind === 'leader' && plain(b.name) === plain(l.name) && b.ace >= l.ace && b.ace <= l.ace + 6).map((b) => b.ace));
+    const near = new Set(bosses.filter((b) => b.kind === 'leader' && keyOf(b) === keyOf(l) && b.ace >= l.ace && b.ace <= l.ace + 6).map((b) => b.ace));
     if ([...near].some((a) => a > l.ace + 1)) return { why: `${l.name}: teams of several difficulties` };
   }
   const byBadge = leaders.every((l) => Number.isInteger(l.badge)) && new Set(leaders.map((l) => l.badge)).size === expect;
   const ordered = byBadge ? [...leaders].sort((a, b) => a.badge - b.badge) : [...leaders].sort((a, b) => a.ace - b.ace || a.id - b.id);
   // aces rise with the badges (a leader a few levels below the one before is fine – FireRed's Koga 43, Sabrina 43)
   for (let i = 1; i < ordered.length; i++) if (ordered[i].ace < ordered[i - 1].ace - 3) return { why: `ace of leader ${i + 1} below leader ${i}` };
+  // (no game's first leader is below level 8 – Brock 14, Roxanne 15, Roark 14, Cheren 13: a team of level 5 is some
+  // route trainer's)
+  if (!sure && ordered[0].ace < 8) return { why: `first gym leader at level ${ordered[0].ace}` };
   const last = ordered.at(-1).ace;
   const elite = first(bosses.filter((b) => b.kind === 'elite'));
   const champs = first(bosses.filter((b) => b.kind === 'champion')).sort((a, b) => a.ace - b.ace);
+  // the champion after the last badge: the weakest one above the last leader with an Elite Four member between them
+  // (where the game has an Elite Four that strong) – one weaker than the whole Elite Four is someone else, and a second
+  // league after it (Light Platinum's post-game: other names, Elite Four up to 81, a champion at 85) isn't the one the
+  // badges lead to
+  const above = elite.filter((e) => e.ace >= last);
+  const champ = champs.find((c) => c.ace >= last && (!above.length || above.some((e) => e.ace <= c.ace)));
   const top4 = elite.length ? Math.max(...elite.map((e) => e.ace)) : 0;
-  const champ = champs.find((c) => c.ace >= top4 && c.ace >= last);
   const final = champ ? { name: 'Champion', cap: champ.ace } : top4 >= last ? { name: 'Elite Four', cap: top4 } : null;
   // (the leaders' names only where the game says who gives which badge – ordered by ace alone, two leaders with the
   // same ace or a hack's late easy gym would get the wrong name: "Gym n" then)
@@ -72,11 +92,12 @@ export function capsFrom(bosses, { expect = 8 } = {}) {
 
 /** Gen 3 text of at most `n` bytes → string, null when a byte isn't a character (or, with `end`, no terminator). */
 function text3(rom, o, n, table, end = true) {
+  const tb = byteTable(table);
   let s = '';
   for (let k = 0; k < n && o + k < rom.length; k++) {
     const c = rom[o + k];
     if (c === 0xff) return s;
-    const ch = table[c.toString(16).toUpperCase().padStart(2, '0')];
+    const ch = tb[c];
     if (ch === undefined) return null;
     s += ch.length === 1 ? ch : '';
   }
@@ -131,12 +152,18 @@ export function partySizes(list) {
   const sorted = list.filter((t) => t.n).sort((a, b) => a.ptr - b.ptr);
   for (let i = 0; i + 1 < sorted.length; i++) {
     const t = sorted[i];
-    const d = sorted[i + 1].ptr - t.ptr;
-    if (d <= 0 || d % t.n) continue;
-    const s = d / t.n;
-    if (s < 6 || s > 64) continue;
-    const k = `${t.flags}:${s}`;
-    votes.set(k, (votes.get(k) || 0) + 1);
+    const step = sorted[i + 1].ptr - t.ptr;
+    // the step as it is, and less 4 bytes: UPR ZX writes the parties it changed (extra boss Pokémon, other movesets)
+    // anew, each followed by 4 bytes – a randomized FireRed's 16-byte parties then read as 18 (2 members), 20 (1) or 17
+    // (4), its leaders' levels as garbage and the caps as none (measured: "f1 n2 pad4" 219 times, "pad0" 9). The true
+    // size gets the votes of every party count; the padded readings scatter.
+    for (const d of [step, step - 4]) {
+      if (d <= 0 || d % t.n) continue;
+      const s = d / t.n;
+      if (s < 6 || s > 64) continue;
+      const k = `${t.flags}:${s}`;
+      votes.set(k, (votes.get(k) || 0) + 1);
+    }
   }
   const size = {};
   for (const [k, n] of votes) {
@@ -191,23 +218,34 @@ export function gen3Classes(rom, table, maxClass) {
 /**
  * The trainerbattle script commands (0x5C, type, trainer id, 0, intro text pointer …): which trainers a script battles,
  * and the flags the script sets after the battle (setflag 0x29 within the continue script or right after the command).
- * → Map(id → [Set of flags per command]).
+ * → Map(id → [Set of flags per command]); each set's `own`: the flags of the battle's own continue script where it has
+ * one, up to the next trainerbattle (the bytes after a script may be the next trainer's – FireRed's Koichi's lies right
+ * before Sabrina's).
  */
 export function gen3Battles(rom) {
   const out = new Map();
+  const isBattle = (o) => rom[o] === 0x5c && rom[o + 1] <= 9 && !rom[o + 4] && !rom[o + 5] && inRom(u32(rom, o + 6), rom);
   for (let o = 0; o + 22 < rom.length; o++) {
-    if (rom[o] !== 0x5c || rom[o + 1] > 9 || rom[o + 4] || rom[o + 5] || !inRom(u32(rom, o + 6), rom)) continue;
+    if (!isBattle(o)) continue;
     const t = rom[o + 1];
     const id = u16(rom, o + 2);
     // types 1/2 (and 6/8, doubles) continue with a script of their own; the others go on right after the command
     const sp = t === 1 || t === 2 ? u32(rom, o + 14) : t === 6 || t === 8 ? u32(rom, o + 18) : 0;
     const len = t === 0 || t === 5 ? 14 : t === 3 ? 10 : t === 1 || t === 2 || t === 4 || t === 7 ? 18 : 22;
     const flags = new Set();
-    const scan = (from, n) => {
-      for (let k = 0; k < n && from + k + 2 < rom.length; k++) if (rom[from + k] === 0x29) flags.add(u16(rom, from + k + 1));
+    const scan = (from, n, into = flags) => {
+      for (let k = 0; k < n && from + k + 2 < rom.length; k++) if (rom[from + k] === 0x29) into.add(u16(rom, from + k + 1));
     };
-    if (inRom(sp, rom)) scan(sp & 0x1ffffff, 200);
+    if (inRom(sp, rom)) {
+      const from = sp & 0x1ffffff;
+      let n = 1;
+      while (n < 200 && from + n + 22 < rom.length && !isBattle(from + n)) n++;
+      flags.own = new Set();
+      scan(from, n, flags.own);
+      scan(from, 200);
+    }
     scan(o + len, 120);
+    if (!inRom(sp, rom)) flags.own = flags;
     if (!out.has(id)) out.set(id, []);
     out.get(id).push(flags);
   }
@@ -248,6 +286,56 @@ function badgeFlags(leaders, battles) {
   return null;
 }
 
+/**
+ * Which flags are the badges, from the battle scripts alone – no class names, no trainer names (a randomizer may have
+ * changed both): eight consecutive flags, each set after the battles of one to three trainers (a leader's difficulty
+ * copies), no trainer setting two of them. Of several such runs the highest (FireRed's FLAG_DEFEATED_BROCK … count up
+ * too). `isTrainer(id)`: a trainer with a team. → { from, of: Map(trainer id → badge 0–7) } or null.
+ */
+export function badgeRun(battles, isTrainer = () => true) {
+  const idsOf = new Map(); // flag → Set(trainer ids whose battles set it)
+  for (const [id, sets] of battles) {
+    if (!isTrainer(id)) continue;
+    for (const s of sets) for (const f of s.own || s) idsOf.set(f, (idsOf.get(f) || new Set()).add(id));
+  }
+  const starts = [...new Set([...idsOf.keys()].map((f) => f - 7))].sort((a, b) => b - a);
+  for (const from of starts) {
+    const of = new Map();
+    let ok = true;
+    for (let k = 0; k < 8 && ok; k++) {
+      const ids = idsOf.get(from + k);
+      if (!ids || ids.size > 3) ok = false;
+      else for (const id of ids) {
+        if (of.has(id)) ok = false;
+        of.set(id, k);
+      }
+    }
+    if (ok) return { from, of };
+  }
+  return null;
+}
+
+/** The badge flags of the retail GBA games by the header's game code (pret: FLAG_BADGE01_GET). */
+const BADGE_FLAGS3 = { AXV: 0x807, AXP: 0x807, BPE: 0x867, BPR: 0x820, BPG: 0x820 };
+
+/** badgeRun at the flags from `from` on: each of the eight set by exactly one trainer `isTrainer` accepts, no trainer twice. */
+export function badgeRunAt(battles, from, isTrainer) {
+  const idsOf = new Map();
+  for (const [id, sets] of battles) {
+    if (!isTrainer(id)) continue;
+    for (const st of sets) for (const f of st.own || st) if (f >= from && f < from + 8) idsOf.set(f, (idsOf.get(f) || new Set()).add(id));
+  }
+  const of = new Map();
+  for (let k = 0; k < 8; k++) {
+    const ids = idsOf.get(from + k);
+    if (ids?.size !== 1) return null;
+    const [id] = ids;
+    if (of.has(id)) return null;
+    of.set(id, k);
+  }
+  return { from, of };
+}
+
 /** Level caps of a GBA game (see the top). `opts` = { gen3Charset }. → { caps, leaders, final, badgeFlags, source } | { why } */
 export function gen3Caps(rom, opts = {}) {
   const table = opts.gen3Charset?.table || opts.gen3Charset || {};
@@ -259,7 +347,6 @@ export function gen3Caps(rom, opts = {}) {
   for (const t of tr.list) if (t.n) count.set(t.cls, (count.get(t.cls) || 0) + 1);
   const maxClass = Math.max(...[...count].filter(([, n]) => n >= 2).map(([c]) => c));
   const cls = gen3Classes(rom, table, maxClass);
-  if (!cls) return { why: 'no trainer class names' };
   const ace = (t) => {
     const s = sizes[t.flags] || (t.flags & 1 ? 16 : 8);
     let max = 0;
@@ -271,6 +358,37 @@ export function gen3Caps(rom, opts = {}) {
     return max;
   };
   const battles = gen3Battles(rom);
+  const source = { trainers: tr.offset, classes: cls?.offset ?? null };
+  const byId = new Map(tr.list.map((t) => [t.id, t]));
+  // the leaders by the badge flags their battles set (by trainer number); the Elite Four and the champion by class name –
+  // only when the leaders' class still reads as such (randomized class names: nothing after the last badge)
+  let run = badgeRun(battles, (id) => byId.get(id)?.n > 0);
+  // A binary hack that kept its base game's badge flags but fights its own leaders with other trainer numbers, the base
+  // game's still in the ROM (Light Platinum: Ruby's flags 0x807–0x80E, each set by a hack leader, Ruby's nameless
+  // leader entry and at times a rival) – while another run of eight flags further on (its post-game's) passed for the
+  // badges: caps of 64–78 from the first gym on. When the run found isn't the base game's own flags, those flags win if
+  // each is set by exactly one named trainer whose class is a leader's.
+  const base = BADGE_FLAGS3[String.fromCharCode(...rom.subarray(0xac, 0xaf))];
+  if (cls && base !== undefined && run?.from !== base) {
+    const leader = (id) => {
+      const t = byId.get(id);
+      return t?.n > 0 && !!t.name && bossKind(cls.names[t.cls]) === 'leader';
+    };
+    const at = badgeRunAt(battles, base, leader);
+    if (at) run = at;
+  }
+  if (run) {
+    const leaders = [...run.of].map(([id, badge]) => {
+      const t = byId.get(id);
+      return { id, kind: 'leader', key: `badge${badge}`, name: t.name, ace: ace(t), badge };
+    });
+    const named = !!cls && leaders.every((l) => bossKind(cls.names[byId.get(l.id).cls]) === 'leader');
+    const top = named ? tr.list.filter((t) => t.n && t.name && battles.has(t.id) && ['elite', 'champion'].includes(bossKind(cls.names[t.cls]))).map((t) => ({ id: t.id, kind: bossKind(cls.names[t.cls]), name: t.name, ace: ace(t) })) : [];
+    const r = capsFrom([...leaders, ...top], { sure: true });
+    if (r.caps) return { ...r, leaders: leaders.some((l) => !l.name) ? null : r.leaders, badgeFlags: run.from, source };
+    return { why: r.why };
+  }
+  if (!cls) return { why: 'no trainer class names' };
   const all = tr.list.filter((t) => t.n && t.name && bossKind(cls.names[t.cls])).map((t) => ({ id: t.id, kind: bossKind(cls.names[t.cls]), name: t.name, ace: ace(t) }));
   // the trainers a script battles (a hack leaves the retail ones and rematch copies unbattled); where a hack starts its
   // battles some other way (Unbound), all of them
@@ -282,7 +400,7 @@ export function gen3Caps(rom, opts = {}) {
     const bosses = pool.map((b) => (b.kind === 'leader' && bf?.of.has(plain(b.name)) ? { ...b, badge: bf.of.get(plain(b.name)) } : b));
     // (with badge flags: only the leaders whose scripts set one)
     const r = capsFrom(bf ? bosses.filter((b) => b.kind !== 'leader' || battles.get(b.id)?.some((s) => [...s].some((f) => f >= bf.from && f < bf.from + 8))) : bosses);
-    if (r.caps) return { ...r, badgeFlags: bf ? bf.from : null, source: { trainers: tr.offset, classes: cls.offset } };
+    if (r.caps) return { ...r, badgeFlags: bf ? bf.from : null, source };
     why = r.why;
   }
   return { why };
@@ -290,13 +408,20 @@ export function gen3Caps(rom, opts = {}) {
 
 // ---------------------------------------------------------------- Gen 4 / 5 (DS)
 
+// retail Diamond, Pearl and Platinum (every language): the boss classes by number – a class per leader (Roark 62,
+// Byron 64, Gardenia … Volkner 74–79), the Elite Four 65–68, Cynthia 69. A randomizer renames classes, not numbers.
+const DPPT_BOSSES = new Map([[62, 'leader'], [64, 'leader'], ...[74, 75, 76, 77, 78, 79].map((c) => [c, 'leader']), ...[65, 66, 67, 68].map((c) => [c, 'elite']), [69, 'champion']]);
+
 /**
  * Level caps of a DS game from its trainer files (one file per trainer: class at +1, party size at +3; its party
  * file holds the members, the level at +2 – a u16 in Gen 4, a byte in Gen 5) and the trainer and class names in
  * the game's text. HeartGold/SoulSilver have a curated list and aren't read here.
  */
 export function dsCaps(rom, opts = {}) {
-  const code = String.fromCharCode(...rom.subarray(0x0c, 0x10)).slice(0, 3);
+  // a hack with caps of its own (shared/hackprofiles.mjs: Boundless Black 2's are built into the game)
+  const own = hackProfile({ system: 'nds', code: String.fromCharCode(...rom.subarray(0x0c, 0x10)) })?.caps;
+  if (own) return { caps: [...own.caps], leaders: [...own.leaders], final: { ...own.final }, badgeFlags: null, source: { hack: 'profile' } };
+  const code = baseCodeOf(String.fromCharCode(...rom.subarray(0x0c, 0x10))).slice(0, 3);
   if (!/^[A-Z0-9]{3}$/.test(code)) return { why: 'not a DS game' };
   const files = listNdsFiles(rom);
   const has = (p) => files.some((f) => f.path === p);
@@ -333,12 +458,15 @@ export function dsCaps(rom, opts = {}) {
   // (the one with most such classes: Gen 5 has a class per leader)
   const bossCount = (s) => (s.length >= 30 && s.length < 400 && s.some((x) => bossKind(x) === 'leader') && s.some((x) => bossKind(x) === 'champion') ? s.filter(bossKind).length : 0);
   const classes = strings.reduce((a, s) => (bossCount(s) > (a ? bossCount(a) : 0) ? s : a), null);
-  if (!classes) return { why: 'no trainer class names' };
+  // retail Diamond/Pearl/Platinum (and hacks of them that kept the game code) by class number, whatever the names say
+  const byNumber = gen === 4 && /^(ADA|APA|CPU)$/.test(code);
+  const kindOf = (c) => (byNumber ? DPPT_BOSSES.get(c) || null : bossKind(classes?.[c]));
+  if (!byNumber && !classes) return { why: 'no trainer class names' };
   // the trainer names: of the texts with about a string per trainer (a game may have more: Renegade Platinum 1201 for
   // 1066 trainers, Blaze Black 2 Redux 2326 for 891 – or fewer: Black 2 814 for 891), the one that names the bosses –
   // each boss class's trainers (a leader's rematches) all by one name
   const byClass = new Map();
-  for (let i = 1; i < data.length; i++) if (data[i] && bossKind(classes[data[i][1]])) byClass.set(data[i][1], [...(byClass.get(data[i][1]) || []), i]);
+  for (let i = 1; i < data.length; i++) if (data[i] && kindOf(data[i][1])) byClass.set(data[i][1], [...(byClass.get(data[i][1]) || []), i]);
   const proper = (x) => !!x && x.length <= 16 && /^[A-Za-zÀ-ÿ][A-Za-zÀ-ÿ .'&♂♀-]*$/.test(x);
   let names = null;
   for (const s of strings) {
@@ -354,13 +482,17 @@ export function dsCaps(rom, opts = {}) {
     score += distinct.size * 10; // (a text of placeholders – "dmy" for everyone – names nobody)
     if (score > 0 && (!names || score > names.score)) names = { list: s, score };
   }
-  if (!names) return { why: 'no trainer names' };
+  // (by class number the names only label – randomized trainer names may not be found)
+  if (!names && !byNumber) return { why: 'no trainer names' };
+  // a class renamed "Leader" by a randomizer holds a route's trainers, of many names (a real boss class: one person, a
+  // few rematches – or all eight leaders in one class)
+  if (!byNumber) for (const ids of byClass.values()) if (new Set(ids.map((i) => names.list[i])).size > 8) return { why: 'trainer class names look randomized' };
   const bosses = [];
   for (let i = 1; i < data.length; i++) {
     const d = data[i];
     const p = parties[i];
     const n = d?.[3];
-    const kind = d ? bossKind(classes[d[1]]) : null;
+    const kind = d ? kindOf(d[1]) : null;
     if (!kind || !n || !p) continue;
     // a member: Gen 4 6 bytes (Platinum 8: a ball seal), Gen 5 8 – plus 2 with held items, 8 with moves; the file may be
     // padded to 4 bytes
@@ -376,9 +508,9 @@ export function dsCaps(rom, opts = {}) {
       }
       ace = Math.max(ace, lv);
     }
-    if (ace) bosses.push({ id: i, kind, name: names.list[i] || '', ace });
+    if (ace) bosses.push({ id: i, kind, name: names?.list[i] || '', ace, cls: d[1], ...(byNumber ? { key: `class${d[1]}` } : {}) });
   }
-  const r = capsFrom(bosses);
+  const r = capsFrom(bosses, { sure: byNumber });
   if (opts.debug) r.bosses = bosses;
   return r.caps ? { ...r, badgeFlags: null, source: { trainers: gen === 5 ? 'a/0/9/x' : 'trdata' } } : r;
 }

@@ -13,25 +13,17 @@
 html.platform-win32 .frame.rail-folded.app-native .rail-open ~ .main .session.full:not(.is-fs) { padding-top: 46px; }
 html.platform-linux .frame.rail-folded.app-native .rail-open ~ .main .session.full:not(.is-fs) { padding-top: 54px; }
 
-.session.full .session-body { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr); }
-.session.full.dock-right.sized .session-body { grid-template-columns: var(--stage-w) var(--dock-w, 300px); justify-content: center; }
-.session.full.dock-right.dock-folded .session-body { grid-template-columns: minmax(0, 1fr) 48px; }
-.session.full.dock-right.dock-folded.sized .session-body { grid-template-columns: var(--stage-w) 48px; }
-.session.full.dock-bottom .session-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) var(--dock-h, 196px); }
-.session.full.dock-bottom.sized .session-body { grid-template-rows: calc(var(--pic-h) + var(--bar-h)) var(--dock-h); align-content: center; }
-.session.full.dock-bottom.dock-folded.sized .session-body { grid-template-rows: calc(var(--pic-h) + var(--bar-h)) 48px; }
-/* folded without the picture growing: the same grid as open, the strip at its start – nothing moves */
-.session.full.dock-right.dock-keep.sized .session-body { grid-template-columns: var(--stage-w) var(--dock-w, 300px); }
-.session.full.dock-bottom.dock-keep.sized .session-body { grid-template-rows: calc(var(--pic-h) + var(--bar-h)) var(--dock-h); }
-.dock-keep .dock.folded.right { justify-self: start; }
-.dock-keep .dock.folded.bottom { align-self: start; }
+/* the grid of the play area: the stage and the zones around it (views/playzones.mjs gridStyle sets the lines inline –
+   the stage keeps its place in the page whatever the layout, so the game is never reloaded) */
+.session.full .session-body { display: grid; gap: 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.session.full .session-stage { grid-area: stage; }
 
 /* the picture with the game bar right under it, together in the middle of the stage */
 .session.full .session-stage { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 0; }
 .session.full.sized .session-screen { flex: none; width: var(--pic-w); height: var(--pic-h); }
 .session.full:not(.sized) .session-screen { align-self: stretch; }
 
-/* ---- the dock --------------------------------------------------------------------------------------------------- */
+/* ---- the dock (the folded strip and the parts the zones share) --------------------------------------------------- */
 .dock { min-width: 0; min-height: 0; display: flex; gap: 10px; }
 .dock-sec { display: flex; flex-direction: column; gap: 10px; flex: none; min-width: 0; border-radius: var(--r-l); }
 .dock-head { display: flex; align-items: center; gap: 2px; min-height: 30px; flex: none; min-width: 0; }
@@ -55,10 +47,13 @@ html.platform-linux .frame.rail-folded.app-native .rail-open ~ .main .session.fu
 /* at the bottom: the sections side by side, as tall as the dock (each scrolls on its own); the row scrolls sideways */
 .dock.bottom { flex-direction: row; align-items: stretch; overflow-x: auto; overflow-y: hidden; }
 .dock.bottom .dock-sec { height: 100%; box-sizing: border-box; overflow-y: auto; overflow-x: hidden; }
+/* what's in a section keeps its own height and the section scrolls (#99): a part that clips its overflow (the battle
+   helper, a card) would otherwise shrink to the 196 px and cut off what doesn't fit, with nothing to scroll */
+.dock.bottom .dock-sec:not(.partners) > * { flex-shrink: 0; }
 .dock.bottom .dock-sec.place { width: 260px; gap: 8px; }
 .dock.bottom .dock-sec.battle { width: 300px; }
-.dock.bottom .dock-sec.team { flex: 1 1 0; min-width: 300px; overflow: hidden; }
-.dock.bottom .dock-sec.team .dock-screen { flex: 1; min-height: 0; padding: 8px 10px 6px; }
+.dock.bottom .dock-sec.team { flex: 1 1 0; min-width: 300px; }
+.dock.bottom .dock-sec.team .dock-screen { flex: 1 0 auto; padding: 8px 10px 6px; }
 .dock.bottom .dock-sec.partners { overflow: hidden; flex: 0 1 auto; min-width: 0; }
 .dock.bottom .dock-head { min-height: 28px; }
 .dock.bottom .dock-title { flex-direction: row; align-items: baseline; gap: 8px; }
@@ -97,6 +92,8 @@ html.platform-linux .frame.rail-folded.app-native .rail-open ~ .main .session.fu
 .live-status { display: flex; flex-direction: column; gap: 4px; min-width: 0; position: relative; z-index: 1; }
 .live-me { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .live-me .grow { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-me .live-resync { flex: none; width: 28px; height: 28px; min-width: 28px; min-height: 0; padding: 0; display: grid; place-items: center; color: var(--ink-3); }
+.live-me .live-resync:hover, .live-me .live-resync:focus-visible { color: var(--ink); }
 .live-others { display: flex; flex-wrap: wrap; gap: 2px 12px; min-width: 0; }
 .live-who { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-size: 13px; }
 .live-who b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 14ch; }
@@ -123,7 +120,7 @@ html.platform-linux .frame.rail-folded.app-native .rail-open ~ .main .session.fu
 .session-stage { position: relative; }
 .attn { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); z-index: 9; width: min(520px, calc(100% - 24px)); box-sizing: border-box; overflow: hidden;
   display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 12px; border-radius: 14px; background: color-mix(in srgb, var(--sk-field, #141318) 94%, transparent);
-  border: 1px solid var(--edge-hi); border-left: 3px solid var(--cir); box-shadow: 0 18px 44px #000c; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  border: 1px solid var(--edge-hi); border-left: 3px solid var(--cir); box-shadow: 0 18px 44px #000c;
   animation: attn-in .28s cubic-bezier(.2, .8, .2, 1); }
 .attn.catch { border-left-color: var(--tri); }
 .attn.cap { border-left-color: var(--warn); }
@@ -181,6 +178,8 @@ html.platform-win32 .app-native .rail-hint { left: 6px; }
 .gmon-top { display: flex; align-items: baseline; gap: 5px; min-width: 0; }
 .gmon-name { font-family: var(--font-pixel); font-size: 11.5px; font-weight: 400; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
 .gmon-lv { flex: none; margin-left: auto; font-size: 10.5px; color: var(--ink-2); }
+/* the hard level cap holds this Pokémon (the tooltip says so) */
+.gt-cell.held .gmon-lv { text-decoration: underline dotted; text-underline-offset: 2px; }
 .gmon-sub { font-size: 10.5px; color: var(--ink-3); line-height: 1.1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gmon .hp { height: 4px; margin-top: 0; }
 .gtag { flex: none; margin-left: auto; padding: 0 6px; border-radius: 999px; font-size: 10px; line-height: 15px; font-weight: 600; letter-spacing: .02em; text-transform: uppercase; }
@@ -246,3 +245,155 @@ html.platform-win32 .app-native .rail-hint { left: 6px; }
 .live-status .world-toggle { align-self: flex-start; margin-left: -4px; font-size: 12.5px; }
 .dock.bottom .live-status .world-toggle { margin-left: auto; align-self: center; }
 @media (prefers-reduced-motion: reduce) { .link-bar.stage { animation: none; } }
+
+/* ---- 3.3: the cards around the game (views/playzones.mjs) ------------------------------------------------------------
+   Three columns – left | the game | right, an optional row under the game – or, for a wide picture, the game on top and
+   a band under it (left half | middle | right half). One loud thing per area: the cards keep their own look, the zones
+   are only room. */
+.zone { min-width: 0; min-height: 0; box-sizing: border-box; }
+.zone[hidden] { display: none; }
+.zone.left { grid-area: left; } .zone.right { grid-area: right; } .zone.bottom { grid-area: bottom; }
+.zstrip { grid-area: strip; }
+.zone.cols { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; overflow-x: hidden; padding: 0 2px 2px 0; scrollbar-width: thin; }
+.zone.cols > * { flex-shrink: 0; }
+.zone.bottom.cols { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 0 0 2px; }
+.zone.bottom.cols > .zcard, .zone.bottom.cols > .zscreen { height: 100%; overflow-y: auto; min-width: 260px; max-width: 420px; flex: 1 1 0; box-sizing: border-box; }
+.zcard { display: flex; flex-direction: column; gap: 10px; min-width: 0; border-radius: var(--r-l); }
+.zpart { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.zscreen { gap: 12px; }
+/* the partners' games fill what is left of their column (A1) – their tiles are as big as that room allows */
+.zone.cols > .zcard.fills { flex: 1 1 auto; min-height: 200px; }
+.zfill { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; }
+.zfill > .ptiles { align-content: start; justify-content: center; }
+/* the band under a wide picture (A4/A5): cells side by side, each scrolls on its own */
+.zone.band { display: flex; flex-direction: row; gap: 12px; overflow-x: auto; overflow-y: hidden; height: 100%; }
+.zone.right.band { justify-content: flex-end; }
+.zone.bottom.band { justify-content: center; }
+.zcell { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; height: 100%; overflow-y: auto; overflow-x: hidden; box-sizing: border-box; flex: none; scrollbar-width: thin; }
+.zcell > * { flex-shrink: 0; }
+.zcell.zc-place, .zcell.zc-cap, .zcell.zc-lead { width: 300px; }
+.zcell.zc-battle { flex: 1 1 320px; min-width: 280px; max-width: 520px; }
+.zcell.zc-live, .zcell.zc-team { width: 340px; }
+.zcell.zc-partners { flex: 1 1 auto; min-width: 180px; overflow: hidden; }
+.zcell.zc-partners > .zcard.fills { flex: 1 1 auto; min-height: 0; }
+.zcell.zc-away { width: 280px; justify-content: flex-start; }
+.zcell .dock-head { min-height: 28px; }
+.zstack { display: flex; flex-direction: column; gap: 10px; }
+.zone .dock-head { margin-bottom: 2px; }
+/* the row over the play area: the title row while the game is alone, the companion window's pill, the edit bar */
+.session-top { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 36px; margin-bottom: 12px; }
+.session-top.arranging { justify-content: center; }
+.solo-head { flex: 0 1 460px; }
+.away-pill { display: flex; align-items: center; gap: 10px; margin-left: auto; padding: 4px 4px 4px 14px; border-radius: 999px; background: var(--sk-field, #18171c);
+  border: 1px solid var(--edge-hi); color: var(--ink-2); font-size: 13px; box-shadow: var(--lt-pop-shadow, 0 6px 18px #0007); }
+.away-pill .ps-dot, .away-chip .ps-dot { background: var(--tri); }
+/* where an area was before it went to a window of its own (C6) */
+.away-chip { display: flex; align-items: center; gap: 12px; padding: 14px 12px 14px 16px; border: 1.5px dashed var(--edge-hi); border-radius: var(--r-l); color: var(--ink-2); font-size: 13px; line-height: 1.4; }
+.away-chip .away-ico { flex: none; display: grid; place-items: center; color: var(--ink-3); }
+.away-chip .btn { flex: none; }
+
+/* ---- Arrange (B1/B2) ------------------------------------------------------------------------------------------- */
+.edit-bar { display: flex; align-items: center; gap: 8px; padding: 5px 6px 5px 14px; border-radius: 999px; background: var(--sk-field, #18171c); border: 1px solid var(--edge-hi);
+  box-shadow: var(--lt-pop-shadow, 0 14px 34px #000b); white-space: nowrap; max-width: 100%; }
+.eb-title { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-pixel); font-size: 14px; color: var(--ink); }
+.eb-sep { width: 1px; height: 20px; background: var(--edge-hi); flex: none; }
+.eb-k { font-size: 13px; color: var(--ink-3); }
+.eb-pop { position: relative; display: inline-flex; }
+.preset-btn { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px 0 6px; border: 1px solid var(--edge-hi); border-radius: 999px; background: var(--shell-2);
+  color: var(--ink); font: inherit; font-size: 13.5px; cursor: pointer; }
+.preset-btn:hover:not(:disabled) { background: var(--shell-3); }
+.preset-btn:disabled { opacity: .5; cursor: default; }
+.preset-btn:focus-visible, .zmenu-item:focus-visible, .pm-apply:focus-visible, .ecard .grip:focus-visible, .zresize:focus-visible { outline: 2px solid var(--crs); outline-offset: 1px; }
+.eb-count { color: var(--ink-2); }
+.zthumb { display: inline-grid; flex: none; box-sizing: border-box; width: 30px; height: 20px; gap: 2px; padding: 3px; border-radius: 5px; background: var(--shell); border: 1px solid var(--edge-hi); }
+.zthumb.cols { grid-template-columns: 1fr 1.4fr 1fr; }
+.zthumb.band { grid-template-columns: 1fr 1fr; grid-template-rows: 1.5fr 1fr; }
+.zthumb i { background: var(--ink-3); border-radius: 1px; }
+.zthumb i.g { background: var(--ink); }
+.zthumb.band i.g { order: -1; grid-column: 1 / -1; }
+/* menus: the arrangements and own layouts, the hidden cards, a card's menu, "Open in a window" */
+.zmenu { position: absolute; top: calc(100% + 8px); left: 0; z-index: 40; box-sizing: border-box; width: max-content; min-width: 240px; max-width: min(420px, calc(100vw - 32px));
+  max-height: min(70vh, 620px); overflow-y: auto; display: flex; flex-direction: column; gap: 2px; padding: 8px; background: var(--sk-field, #18171c); border: 1px solid var(--edge-hi);
+  border-radius: 14px; box-shadow: var(--lt-pop-shadow, 0 18px 44px #000c); white-space: normal; text-align: left; }
+.zmenu.card-menu { left: auto; right: 0; }
+.zmenu.preset-menu { width: 400px; }
+.zmenu.undock-menu { width: 360px; }
+.pm-k { padding: 8px 10px 4px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.zmenu-item, .pm-apply { display: flex; align-items: center; gap: 10px; width: 100%; box-sizing: border-box; min-height: 36px; padding: 7px 10px; border: 0; border-radius: 10px; background: none;
+  color: var(--ink); font: inherit; font-size: 13.5px; line-height: 1.35; text-align: left; cursor: pointer; }
+.zmenu-item:hover, .pm-apply:hover { background: var(--shell-3); }
+.zmenu-item > svg { flex: none; color: var(--ink-2); }
+.zmenu-item.big { align-items: flex-start; padding: 10px; }
+.zmenu-item.big > svg { margin-top: 2px; }
+.zmenu-item.quiet { color: var(--ink-3); }
+.zmenu-sep, .pm-sep { flex: none; height: 1px; margin: 6px 4px; background: var(--edge-hi); }
+.pm-text { display: flex; flex-direction: column; gap: 1px; flex: 1; min-width: 0; }
+.pm-text small { font-size: 12px; color: var(--ink-3); }
+.pm-item { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: 10px; color: var(--ink-2); font-size: 13.5px; line-height: 1.35; }
+.pm-item.on { background: var(--shell-3); color: var(--ink); }
+.pm-item.own, .pm-item.add { padding: 0 4px 0 0; }
+.pm-item.add { border: 0; background: none; font: inherit; color: var(--ink-2); cursor: pointer; text-align: left; padding: 8px 10px; }
+.pm-item.add:hover { background: var(--shell-3); color: var(--ink); }
+.pm-check { flex: none; display: grid; place-items: center; width: 16px; color: var(--tri); }
+.pm-tag { flex: none; font-size: 11.5px; color: var(--ink-3); }
+.pm-kind { display: flex; gap: 6px; padding: 6px 4px 2px; }
+.pm-kind .btn { flex: 1; justify-content: center; gap: 8px; }
+.pm-name { display: flex; gap: 6px; padding: 6px 4px 2px; }
+.pm-name input { flex: 1; min-width: 0; }
+/* the zones while arranging: dashed room, a header with the column's width */
+.session.full.arranging .session-body { gap: 0; }
+.zone.editing { position: relative; display: flex; flex-direction: column; gap: 10px; padding: 10px; border: 1.5px dashed var(--edge-hi); border-radius: 16px;
+  background: color-mix(in srgb, var(--shell-2) 45%, transparent); overflow: visible; }
+.zone.editing.target { border-color: color-mix(in srgb, var(--tri) 70%, transparent); background: color-mix(in srgb, var(--tri) 6%, transparent); }
+.zone.editing.band { height: 100%; }
+.zone-k { flex: none; display: flex; align-items: center; gap: 6px; padding: 0 2px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--ink-3); }
+.zone-k .w { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.zone-cards { display: flex; flex-direction: column; gap: 10px; flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; padding: 1px; }
+.zone.band.editing .zone-cards, .zone.bottom.cols.editing .zone-cards { flex-direction: row; overflow-x: auto; overflow-y: hidden; }
+.zone-empty { display: grid; place-items: center; flex: 1; min-height: 44px; padding: 8px; text-align: center; color: var(--ink-3); font-size: 13px; line-height: 1.4; }
+.ecard { position: relative; flex: none; box-sizing: border-box; min-width: 0; background: var(--shell-2); border: 1px solid var(--edge-hi); border-radius: 12px; }
+.zone.band.editing .ecard, .zone.bottom.cols.editing .ecard { width: 250px; display: flex; flex-direction: column; }
+.ecard-head { display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 6px 0 4px; color: var(--ink); font-size: 13.5px; }
+.ecard-head b { font-weight: 500; }
+.ecard .grip { flex: none; display: grid; place-items: center; width: 28px; height: 32px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--ink-3); cursor: grab; touch-action: none; }
+.ecard .grip:hover { color: var(--ink); background: var(--shell-3); }
+.ec-ico { flex: none; display: grid; place-items: center; color: var(--ink-2); }
+.ec-more { position: relative; flex: none; display: inline-flex; }
+.ec-more > .ps-btn { font-size: 15px; line-height: 1; letter-spacing: 1px; }
+.ecard .ps-btn { width: 28px; height: 28px; }
+.ecard-body { max-height: 140px; overflow: hidden; padding: 0 10px 10px; opacity: .5; pointer-events: none; -webkit-mask-image: linear-gradient(#000 55%, transparent); mask-image: linear-gradient(#000 55%, transparent); }
+.ecard-body .zfill.peek { min-height: 120px; }
+.ecard.ghosted .ecard-body { opacity: 1; -webkit-mask-image: none; mask-image: none; }
+.ecard.dragging { opacity: .3; }
+.ecard.lifted { position: fixed; z-index: 70; pointer-events: none; border-color: color-mix(in srgb, var(--tri) 70%, transparent); box-shadow: 0 18px 44px #000c; transform: rotate(-1deg); }
+.drop-slot { flex: none; height: 52px; box-sizing: border-box; border: 1.5px dashed color-mix(in srgb, var(--tri) 75%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--tri) 9%, transparent); }
+.zone.band.editing .drop-slot, .zone.bottom.cols.editing .drop-slot { width: 120px; height: auto; align-self: stretch; }
+/* a side column's edge: drag it wider or narrower */
+.zresize { position: absolute; top: 50%; z-index: 12; display: grid; place-items: center; width: 14px; height: 64px; margin-top: -32px; border-radius: 999px; background: var(--shell-3);
+  border: 1px solid var(--edge-hi); color: var(--ink-2); cursor: ew-resize; touch-action: none; box-sizing: border-box; }
+.zresize.left { right: -22px; } .zresize.right { left: -22px; }
+.zresize:hover, .zresize.on { background: var(--ink); color: var(--shell); }
+.zresize-tip { position: absolute; top: 50%; left: calc(100% + 8px); transform: translateY(-50%); padding: 4px 8px; border-radius: 8px; background: var(--ink); color: var(--shell); font-size: 12px; white-space: nowrap; }
+.zresize.right .zresize-tip { left: auto; right: calc(100% + 8px); }
+/* the game while arranging: dimmed, and it says it keeps running */
+.stage-label { position: absolute; inset: 0; z-index: 8; display: grid; place-items: center; border-radius: 12px; background: color-mix(in srgb, #000 42%, transparent); cursor: default; }
+.sl-pill { display: flex; flex-direction: column; align-items: center; gap: 4px; max-width: 340px; padding: 14px 20px; border-radius: 14px; background: color-mix(in srgb, #121116 88%, transparent);
+  border: 1px solid var(--edge-hi); color: #ebe6da; text-align: center; font-size: 13.5px; line-height: 1.45; }
+.sl-pill b { font-family: var(--font-pixel); font-size: 15px; font-weight: 400; }
+.sl-pill span { color: #c8c2b4; }
+/* a stacked partner picture showing its top screen only (A2) */
+.pt-screen.crop-top img, .pt-screen.crop-top video, .pt-screen.crop-top canvas { object-fit: cover; object-position: 50% 0; }
+@media (prefers-reduced-motion: reduce) { .ecard.lifted { transform: none; } }
+.zcard:empty, .zpart:empty { display: none; }
+/* in the browser the sidebar's button takes the top left corner: the right side keeps the same margin, so the game stays
+   exactly in the middle of the window (the desktop app has the button on the title bar's row). In every layout, not
+   only the columns: the play area's width decides between columns and band, so a margin that came with the columns
+   alone made a window near the limit switch back and forth every frame */
+.frame.rail-folded:not(.app-native) .rail-open ~ .main .session.full:not(.is-fs) { padding-right: 58px; }
+.ptiles.sized { grid-template-columns: repeat(var(--cols, 1), var(--tw)); justify-content: center; align-content: start; }
+/* arranging the band: narrower cards, an empty middle stays a slim target */
+.zone.band.editing .ecard { width: 214px; }
+.zone.bottom.band.editing.empty { width: 150px; }
+.zone.bottom.band.editing.empty .zone-empty { padding: 8px 4px; }
+/* in the band the partners' tiles sit right next to the groups (A4/A5) – what is left stays at the far side */
+.zone.band .zcell.zc-partners .ptiles.sized { justify-content: start; }

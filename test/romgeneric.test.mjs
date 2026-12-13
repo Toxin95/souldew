@@ -284,12 +284,14 @@ test('damaged DS files: random bytes and a cut-off ROM end in "nothing found", f
 /**
  * A Gen 3 ROM with trainers (40-byte gTrainers, 8-byte party members), class names (13 bytes) and trainerbattle
  * scripts that set flags after the leaders' battles (FireRed: FLAG_DEFEATED_BROCK 0x4B0 …, FLAG_BADGE01_GET 0x820 …).
- * `bosses` = [{ cls: 'leader'|'elite'|'champion', name, levels, badge?, script? }].
+ * `bosses` = [{ cls: 'leader'|'elite'|'champion'|'hiker', name, levels, badge?, flags?, script?, neighbour? }] – `flags`: the
+ * flags its battle sets (else FireRed's for `badge`), `neighbour`: a
+ * trainer whose own battle's script lies right in front of this boss's battle (FireRed's Koichi before Sabrina).
+ * `classNames`: the class names by number (a randomizer's renamed classes), `code` the header's game code.
  */
-function capsRom(bosses, { scripts = true } = {}) {
-  const rom = gba(0x200000);
+function capsRom(bosses, { scripts = true, classNames = ['PKMN TRAINER', 'HIKER', 'LASS', 'ELITE FOUR', 'LEADER', 'CHAMPION', 'AQUA LEADER'], code = 'BPRE' } = {}) {
+  const rom = gba(0x200000, code);
   const CLASSES = 0x10000;
-  const classNames = ['PKMN TRAINER', 'HIKER', 'LASS', 'ELITE FOUR', 'LEADER', 'CHAMPION', 'AQUA LEADER'];
   for (let i = 0; i < 40; i++) {
     const n = classNames[i] || `CLASS${String.fromCharCode(65 + (i % 26))}`;
     rom.fill(0, CLASSES + i * 13, CLASSES + i * 13 + 13);
@@ -325,7 +327,30 @@ function capsRom(bosses, { scripts = true } = {}) {
     bosses.forEach((b, k) => {
       if (b.script === false) return;
       const id = first + k;
-      const flags = Number.isInteger(b.badge) ? [0x4b0 + b.badge, 0x820 + b.badge] : [];
+      const flags = b.flags || (Number.isInteger(b.badge) ? [0x4b0 + b.badge, 0x820 + b.badge] : []);
+      if (Number.isInteger(b.neighbour)) {
+        // the neighbour's battle (type 2: its continue script) – that script ends a few bytes before this boss's battle
+        const n = first + b.neighbour;
+        rom.set([0x5c, 2, n & 0xff, n >> 8, 0, 0], s);
+        put32(rom, s + 6, 0x08000000 + 0x7f000);
+        put32(rom, s + 10, 0x08000000 + 0x7f000);
+        put32(rom, s + 14, 0x08000000 + c);
+        s += 18;
+        rom.set([0x0f, 0, 0, 0, 0, 0, 0x09, 0x06, 0x02], c); // loadword, callstd, end
+        c += 0x20;
+        rom.set([0x5c, 1, id & 0xff, id >> 8, 0, 0], c);
+        put32(rom, c + 6, 0x08000000 + 0x7f000);
+        put32(rom, c + 10, 0x08000000 + 0x7f000);
+        put32(rom, c + 14, 0x08000000 + c + 0x30);
+        c += 0x30;
+        for (const f of flags) {
+          rom.set([0x29, f & 0xff, f >> 8], c);
+          c += 3;
+        }
+        rom[c] = 0x02;
+        c = (c + 0x100) & ~0xff;
+        return;
+      }
       rom.set([0x5c, 1, id & 0xff, id >> 8, 0, 0], s);
       put32(rom, s + 6, 0x08000000 + 0x7f000);
       put32(rom, s + 10, 0x08000000 + 0x7f000);
@@ -387,11 +412,74 @@ test('level caps from a GBA ROM\'s trainers: the trainers a script battles; with
   assert.equal(gen3Caps(gba(0x40000), { gen3Charset: cs3 }).why, 'no trainer table');
 });
 
+test('level caps from a randomized GBA ROM (#70): renamed trainer classes and names – the leaders by the badge flags their scripts set', () => {
+  // "Randomize trainer class names": the leaders' class is "CHEF" now, a route class reads "LEADER" – eight route
+  // trainers of it (levels 5 …) were taken for the gym leaders: cap 5 for "Gym 1" after the rival
+  const names = ['PKMN TRAINER', 'HIKER', 'LASS', 'ELITE FOUR', 'CHEF', 'CHAMPION', 'AQUA LEADER', 'LEADER'];
+  const clsId = names.indexOf('LEADER');
+  const decoys = Array.from({ length: 8 }, (_, i) => ({ cls: 'decoy', name: `ROUTE${i}`, levels: [5 + i], script: false }));
+  const rom = capsRom([...FR, ...decoys], { classNames: names });
+  // (the decoys in the renamed class)
+  const T = 0x20000;
+  for (let id = 0; id < 200; id++) if (rom[T + id * 40 + 1] === 0 && rom[T + id * 40 + 0x20]) rom[T + id * 40 + 1] = clsId;
+  const r = gen3Caps(rom, { gen3Charset: cs3 });
+  assert.deepEqual(r.caps, [14, 21, 24, 29, 43, 43, 47, 50], 'the trainers whose battles give the badges');
+  assert.deepEqual(r.leaders, ['BROCK', 'MISTY', 'LT. SURGE', 'ERIKA', 'KOGA', 'SABRINA', 'BLAINE', 'GIOVANNI']);
+  assert.equal(r.badgeFlags, 0x820);
+  assert.equal(r.final, null, 'the leaders\' class no longer reads "Leader": its Elite Four / champion classes can\'t be trusted either – no cap after the last badge');
+  // and the names randomized too: two leaders may get one name – each badge is its own leader
+  const twin = FR.map((b) => (b.name === 'MISTY' || b.name === 'KOGA' ? { ...b, name: 'JESSICA' } : b));
+  assert.deepEqual(gen3Caps(capsRom(twin, { classNames: names }), { gen3Charset: cs3 }).caps, [14, 21, 24, 29, 43, 43, 47, 50]);
+  // trainer levels −50 %: a first leader at level 7 is still the leader (known by the badge)
+  const low = FR.map((b) => ({ ...b, levels: b.levels.map((l) => Math.max(2, Math.round(l / 2))) }));
+  assert.deepEqual(gen3Caps(capsRom(low), { gen3Charset: cs3 }).caps, [7, 11, 12, 15, 22, 22, 24, 25]);
+});
+
+test('level caps from a GBA ROM: a trainer whose script lies right before a leader\'s battle isn\'t that leader (FireRed\'s Koichi before Sabrina)', () => {
+  const withKoichi = [...FR.map((b) => (b.name === 'SABRINA' ? { ...b, neighbour: FR.length } : b)), { cls: 'hiker', name: 'KOICHI', levels: [37, 39], script: false }];
+  const r = gen3Caps(capsRom(withKoichi), { gen3Charset: cs3 });
+  assert.deepEqual(r.caps, [14, 21, 24, 29, 43, 43, 47, 50]);
+  assert.equal(r.leaders[5], 'SABRINA');
+});
+
+test('level caps from a GBA ROM: a hack that kept the base game\'s badge flags wins over a later run of eight (Light Platinum)', () => {
+  // Light Platinum (Ruby): its leaders set Ruby's badge flags 0x807–0x80E, Ruby's own leader entries (no names) and a
+  // rival still set them too; its post-game league's eight leaders set a run of their own further on (0x1800 …) – that
+  // run was taken for the badges: caps 64–78 from the first gym on. The champion after the badges is the main league's.
+  const main = [22, 27, 35, 40, 45, 48, 54, 64];
+  const names = ['JESSICA', 'ESMERALDA', 'LUCAS', 'THOMAS', 'ATLAS', 'RAYNER', 'SOPHIA', 'WESLEY'];
+  const lp = [
+    ...main.map((ace, k) => ({ cls: 'leader', name: names[k], levels: [ace - 3, ace], flags: [0x807 + k] })),
+    ...[15, 18, 23, 28, 31, 33, 42, 43].map((ace, k) => ({ cls: 'leader', name: '', levels: [ace], flags: [0x807 + k] })),
+    { cls: 'lass', name: 'DIAMOND', levels: [10, 12], flags: [0x807] },
+    ...[64, 66, 68, 70, 72, 74, 76, 78].map((ace, k) => ({ cls: 'leader', name: `POST${k}`, levels: [ace], flags: [0x1800 + k] })),
+    ...[67, 69, 71, 73].map((ace, k) => ({ cls: 'elite', name: `FOUR${k}`, levels: [ace] })),
+    { cls: 'champion', name: 'KAORI', levels: [77] },
+    ...[75, 77, 79, 81].map((ace, k) => ({ cls: 'elite', name: `LATER${k}`, levels: [ace] })),
+    { cls: 'champion', name: 'BLAKE', levels: [85] },
+  ];
+  const r = gen3Caps(capsRom(lp, { code: 'AXVE' }), { gen3Charset: cs3 });
+  assert.deepEqual(r.caps, main);
+  assert.deepEqual(r.leaders, names);
+  assert.equal(r.badgeFlags, 0x807, 'Ruby\'s badge flags – the ones the live reader counts badges by');
+  assert.deepEqual(r.final, { name: 'Champion', cap: 77 }, 'the main league\'s champion, not the post-game one (85)');
+  // two named leaders on one of the base game's flags (which one the player meets isn't known): not taken from there
+  const twice = [...lp, { cls: 'leader', name: 'OTHER', levels: [30], flags: [0x809] }];
+  assert.notDeepEqual(gen3Caps(capsRom(twice, { code: 'AXVE' }), { gen3Charset: cs3 }).caps, main);
+  // FireRed itself: unchanged (its run is its own badge flags)
+  assert.deepEqual(gen3Caps(capsRom(FR), { gen3Charset: cs3 }).caps, [14, 21, 24, 29, 43, 43, 47, 50]);
+});
+
 test('capsFrom: aces must rise with the badges, the champion must top the Elite Four; boss class names in five languages and the hacks\'', () => {
   const L = (name, ace, badge) => ({ id: badge, kind: 'leader', name, ace, badge });
   const eight = [L('A', 14, 0), L('B', 21, 1), L('C', 24, 2), L('D', 29, 3), L('E', 43, 4), L('F', 43, 5), L('G', 47, 6), L('H', 50, 7)];
   assert.deepEqual(capsFrom(eight).caps, [14, 21, 24, 29, 43, 43, 47, 50]);
   assert.equal(capsFrom(eight).final, null, 'no Elite Four, no champion: nothing after the last badge');
+  // a first "leader" at level 5 found by class name alone is a route trainer in a renamed class (#70) – unless the leaders
+  // are known otherwise (`sure`: badge flags, class numbers)
+  const weak = [L('A', 5, 0), ...eight.slice(1)];
+  assert.match(capsFrom(weak).why, /first gym leader at level 5/);
+  assert.deepEqual(capsFrom(weak, { sure: true }).caps, [5, 21, 24, 29, 43, 43, 47, 50]);
   // Radical Red's leftover FireRed Giovanni (ace 50) as the 8th of leaders up to 76: not its real one
   assert.match(capsFrom([...eight.slice(0, 7).map((l, i) => ({ ...l, ace: 20 + i * 9 })), L('H', 50, 7)]).why, /below/);
   const withTop = [...eight, { id: 9, kind: 'elite', name: 'X', ace: 60 }, { id: 10, kind: 'champion', name: 'Y', ace: 55 }, { id: 11, kind: 'champion', name: 'Z', ace: 68 }];
@@ -511,9 +599,28 @@ test('Gen 3 badges: SaveBlock1\'s badge flags, trusted only while "has a Pokémo
   tid(0x11112222);
   assert.equal(readLiveParty(fr, read, T, {}).badges, undefined, 'SaveBlock2 of another trainer: not this game\'s save blocks');
   tid(0x0a0b0c0d);
-  // German Ruby/Sapphire keep their RAM elsewhere (unchecked): no badges
+  // German Ruby/Sapphire (3.2.3): their team 0x10 further on, their save blocks where the English games keep them (the
+  // ROMs' code names gSaveBlock1 0x02025734 and gSaveBlock2 0x02024EA4 as often): badges read – the trainer must own the team
   const rde = findEntry(addresses, { platform: 'gba', code: 'AXVD' });
-  assert.equal(readLiveParty({ ...rde, partyAddr: fr.partyAddr, partyCountAddr: fr.partyCountAddr }, read, T, {}).badges, undefined);
+  const RS1 = 0x02025734;
+  const RS2 = 0x02024ea4;
+  put(parseInt(rde.partyCountAddr, 16), [1]);
+  put(parseInt(rde.partyAddr, 16), [...pk3({ internal: 4, level: 14, hp: 30, maxHp: 39 })]);
+  const rtid = (v) => {
+    const b = new Uint8Array(4);
+    put32(b, 0, v);
+    put(RS2 + 0x0a, [...b]);
+  };
+  rtid(0x0a0b0c0d);
+  const rflag = (f) => mem.set(RS1 + 0x1220 + (f >> 3), (mem.get(RS1 + 0x1220 + (f >> 3)) || 0) | (1 << (f & 7)));
+  rflag(0x807); // Stone Badge
+  rflag(0x808); // Knuckle Badge
+  assert.equal(readLiveParty(rde, read, T, {}).badges, undefined, 'no FLAG_SYS_POKEMON_GET (0x800): not the flag array');
+  rflag(0x800);
+  assert.equal(readLiveParty(rde, read, T, {}).badges, 2);
+  assert.equal(readLiveParty(findEntry(addresses, { platform: 'gba', code: 'AXPD' }), read, T, {}).badges, 2, 'German Sapphire alike');
+  rtid(0x11112222);
+  assert.equal(readLiveParty(rde, read, T, {}).badges, undefined, 'another trainer\'s save: no badges');
   // a hack whose leaders' scripts set other flags (romcaps.mjs badgeFlags)
   for (const f of [0x900, 0x901]) flag(f);
   flag(0x908);
@@ -640,7 +747,7 @@ test('run: the caps read from the ROM are filed with the run; the cap shows with
   assert.equal(R.feedList(doc).filter((f) => f.type === 'badge').length, 0);
   const cap = R.levelCap(doc, manifest, 'p1');
   assert.equal(cap.cap, 24);
-  assert.equal(cap.rom, true);
+  assert.equal(cap.source, 'rom');
   assert.match(cap.boss.name, /Lt\. Surge/);
   // a badge won now is news
   R.applySnapshot(doc, manifest, 3, 'p1', { source: 'live', party: [mon], badges: 3, romCaps });

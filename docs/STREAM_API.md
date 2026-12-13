@@ -106,6 +106,7 @@ Every data endpoint takes `?lang=en|de|fr|es|it` for Pokémon, item and place na
   "encounters": [{ "area": "route-29", "name": "Route 29", "state": "alive", "at": 1762770000000,
                    "results": { "p1": { "outcome": "caught", "species": 16, "name": "Pidgey", "level": 5, "nickname": "Pip", "shiny": false, "at": 1762770000000 }, "p2": null } }],
   "feed": [{ "id": "…", "at": 1762790000000, "type": "catch", "slot": "p1", "area": "route-29", "areaName": "Route 29", "species": 16, "name": "Pidgey" }],
+  "modes": null,
   "lang": "en", "generatedAt": 1762790001000, "updatedAt": 1762790000000
 }
 ```
@@ -114,7 +115,7 @@ Field notes:
 
 - `run.mode`: `soullink` (2–4 players), `nuzlocke` (one player) or `together` (3.0, Play together: 2–4 players in their own games, no challenge – no encounters, deaths or a status; teams, badges and the log as usual). `run.gen`: 1–5. `run.status`: `null` while the
   run is on, else `{ state: "failed" | "won" | "ended", reason, at, by }` – `reason` when souldew ended it: `wipe`,
-  `blackout`, `deathless` or `lives`.
+  `blackout`, `deathless` or `lives` – and with the challenge modes (3.1) `roulette`, `boss` or `bomb`.
 - `run.rules`: the run's rules with souldew's defaults filled in (SoulLink: `typeClause`, `dupes`, `shinyClause`,
   `gifts`, `levelCaps`, `failKillsPair`, …; Nuzlocke: `blackout`, `deathless`, `dupes`, `statics`, `nicknames`,
   `levelCaps` (`false` / `"warn"` / `"strict"`), …). `lives` is `0` while the lives rule is off.
@@ -127,8 +128,12 @@ Field notes:
   lives.
 - `players[].color`: the player's colour in souldew (p1 blue, p2 pink, p3 green, p4 violet). `live`: the game sent
   data in the last 10 minutes. `badges`, `playTime`, `levelCap` and `location` are `null` until the game has been
-  read. `levelCap`: HeartGold/SoulSilver's curated caps, else the vanilla gym aces of Gen 1/2; `null` when the run
-  has no caps or the game has none.
+  read. `levelCap`: the cap souldew shows – in a randomized run the caps read from the player's game where souldew can
+  read them (Gen 3–5), else HeartGold/SoulSilver's curated caps or the gym aces of the unmodified game (Gen 1/2, 5–7)
+  changed by the randomizer's trainer (Sun/Moon, Ultra Sun/Ultra Moon: totem) level change the way the randomizer
+  changes them; such a worked-out cap has `estimated: true` and `levelChange` (the percentage, e.g. `45`). `null` when
+  the run has no caps or the game has none. With the Tight caps mode `cap` is already 5 lower; `base` then holds the
+  game's own cap and `tight` the difference (`5`).
 - `location.battle`: the battle the player is in right now (`kind`: `wild` – static encounters like a legendary in
   its cave count as wild – or `trainer`), `null` outside battles.
 - `party[]`: the live party when the game runs, else the team from the board. `level` is `null` when unknown;
@@ -146,7 +151,53 @@ Field notes:
   others' catches of a `failed` area stay usable – `results` shows whose they are.
 - `graveyard[]`: dead links, newest first, with the killer when souldew saw the battle.
 - `feed[]`: the 20 newest log entries (`catch`, `death`, `badge`, `evolve`, …). A `linkBattle` entry also has `winners`, `losers`, `draw`, `battles` and `wager` (as the `link-battle` event), a `raid` entry `won`, `players`, `mvp`, `survivors`, `ms` and `size` (as the `raid` event).
+- `feed[]` entries of the challenge modes have `type: "mode"` and `mode` (`roulette`, `bomb`, `typeLottery`,
+  `randomLink`).
+- `modes`: `null` unless the run plays with challenge modes (3.1, below).
 - Times are milliseconds since 1970 (`Date.now()`).
+
+### Challenge modes
+
+A run with challenge modes (3.1) has `modes` – everything the host's draws decided, without the draws' seeds or
+signatures (a type lottery's result is the run's rule, no spoiler):
+
+```json
+"modes": {
+  "on": ["lives", "roulette", "typeLottery", "bossDeath", "tightCaps", "bomb", "randomLink"],
+  "roulette": { "area": "route-29", "areaName": "Route 29", "seq": 2, "at": 1762790000000, "cands": [{ "area": "route-29", "areaName": "Route 29" }],
+                "respin": true, "nextBadge": 3, "reason": "badge", "ready": true },
+  "bomb": { "area": "cherrygrove", "areaName": "Cherrygrove City", "from": "route-29", "fromName": "Route 29", "seq": 7, "at": 1762790000000,
+            "kind": "jump", "blast": "lives", "lives": 3 },
+  "types": { "types": { "all": "fire" }, "pools": { "all": ["fire", "water", "grass"] }, "at": 1762780000000, "each": false, "names": { "fire": "Fire" } },
+  "boss": { "onTheLine": { "p1": false, "p2": true } },
+  "tightCaps": 5,
+  "links": [{ "area": "route-30", "areaName": "Route 30", "by": "p1", "at": 1762790000000, "victims": { "p2": { "area": "route-31", "areaName": "Route 31" } } }],
+  "pending": [],
+  "blame": { "players": { "p1": 2, "p2": 5 }, "top": ["p2"], "ender": null },
+  "ended": null,
+  "lives": { "total": 20, "pool": "shared", "pools": { "all": { "left": 13, "used": 7, "out": false } } }
+}
+```
+
+- `on`: the modes that are on, in the app's order. A mode that is off is `null` (`tightCaps`: `0`).
+- `roulette`: Hardcore Roulette. `area`: the group whose fall ends the run (`null` until the first spin – once every
+  team is full), `seq`: the spin's number, `cands`: the wheel's segments, `nextBadge`: the badge after which it spins
+  again (`null` without re-spins), `reason`: `full`, `badge`, `gone` (the pick died before the draw reached everyone)
+  or `manual` (the host's "Spin now").
+- `bomb`: `area`: the group carrying the bomb (`null` until it is placed), `from`: where it jumped from, `kind`:
+  `place` or `jump` (after every battle), `blast`: what its explosion costs – `run` (the run is over) or `lives`
+  (`lives` of them).
+- `types`: the type lottery. `types`: `{ all }` for everyone or one per player (`p1` …, "each their own"), `null`
+  until drawn; `pools`: the types it drew from (those the games have early); `names`: the drawn types' names.
+- `boss.onTheLine`: who is in a boss battle right now – one faint there ends the run (Boss sudden death, only in the
+  games listed in TESTED_GAMES.md).
+- `links`: Random link's draws that stand – in `area`'s group `by`'s Pokémon fell; for each other player a random
+  team member (in `victims[slot].area`) died instead and their Pokémon from `area` took its place. `pending`: deaths
+  still waiting for the host's draw.
+- `blame`: SoulLink with several players – per player how many deaths their own Pokémon set off, `top`: who has the
+  most (empty when tied), `ender`: whose death ended the run.
+- `ended`: `roulette`, `boss` or `bomb` when that mode ended the run, else `null`.
+- `lives`: as `run.lives`, with every pool (`all` or one per player) – the bomb's explosion counts its full cost.
 
 ## Live events (Server-Sent Events)
 
@@ -181,6 +232,11 @@ needed; `hello` with `run: null` means there is no run any more. Every event's d
 | `coffee` | The coffee pop-up (below) |
 | `link-battle` | `winners: [slots], losers: [slots], draw, battles, wager` – a link battle between the players (3.0) once every player's souldew read the same result; `wager`: the in-game money (₽) the losers paid, 0 for none |
 | `raid` | `won, players: [slots], mvp, survivors: [slots], ms, size` – a raid is over (3.0): the players fought one trainer with a shared HP pool; `mvp`: who took the most off the pool, `survivors`: whose team still stood, `ms`: how long it took, `size`: the trainer's Pokémon |
+| `roulette` | `area, areaName, seq, respin, reason` – Hardcore Roulette picked a group (3.1); `respin`: not the first spin |
+| `bomb` | `kind` (`place` / `jump` / `blast`), `area, areaName` – the bomb was placed, jumped (`from, fromName`) or went off costing `lives` lives (3.1; one that ends the run is a `run-end` with `reason: "bomb"`) |
+| `type-lottery` | `types, names, each` – the type lottery drew (3.1) |
+| `random-link` | `area, areaName, slot, victims: { slot: { area, areaName } }` – a Random link draw (3.1): `slot`'s Pokémon fell in `area`, each victim's Pokémon in its area died instead |
+| `boss-battle` | `slot` – a player went into a boss battle with Boss sudden death on (3.1) |
 
 `mon` is `{ slot, key, species, name, nickname, level, shiny, sprites }`.
 

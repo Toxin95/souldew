@@ -1,0 +1,41 @@
+diff --git a/src/libretro/config/config.cpp b/src/libretro/config/config.cpp
+index 641ce91..fea2a24 100644
+--- a/src/libretro/config/config.cpp
++++ b/src/libretro/config/config.cpp
+@@ -258,7 +258,7 @@ void MelonDsDs::config::ParseTimeOptions(CoreConfig& config) noexcept {
+         config.SetRelativeYearOffset({});
+     }
+ 
+-    if (optional<int> value = ParseIntegerInList(get_variable(definitions::RelativeDayOffset.key), RELATIVE_DAY_OFFSETS)) {
++    if (optional<int> value = ParseIntegerInRange(get_variable(definitions::RelativeDayOffset.key), -364, 364) /* souldew: any day */) {
+         config.SetRelativeDayOffset(days(*value));
+     }
+     else {
+diff --git a/src/libretro/core/core.cpp b/src/libretro/core/core.cpp
+index df32f07..00f6aba 100644
+--- a/src/libretro/core/core.cpp
++++ b/src/libretro/core/core.cpp
+@@ -238,7 +238,9 @@ void MelonDsDs::CoreState::Run() noexcept {
+         }
+ 
+         if (_syncClock) {
+-            SetConsoleTime(nds, LocalTime());
++            // souldew: "Synchronized" plus the Relative offset – the game clock setting (computer time + offset), kept
++            // every frame like the plain sync, so a loaded save state never puts the clock back
++            SetConsoleTime(nds, LocalTime() + Config.RelativeDateTimeOffset());
+         }
+ 
+         // melonDS's compute renderer throws away all of its shaders whenever its settings change,
+@@ -499,7 +501,11 @@ void MelonDsDs::CoreState::SetConsoleTime(melonDS::NDS& nds) noexcept {
+     local_seconds targetTime;
+ 
+     switch (Config.StartTimeMode()) {
+-        case StartTimeMode::Sync:
++        case StartTimeMode::Sync: {
++            targetTime = now + Config.RelativeDateTimeOffset(); // (souldew: the offset counts in sync mode too)
++            retro::debug("Starting the RTC at {:%F %r} (local time, synchronized)", ToSystemTime(targetTime));
++            break;
++        }
+         case StartTimeMode::Real: {
+             targetTime = now;
+             retro::debug("Starting the RTC at {:%F %r} (local time)", ToSystemTime(targetTime));

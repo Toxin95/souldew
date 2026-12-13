@@ -2,6 +2,7 @@
 // and the link host's message numbers (native/link-host/linkhost.c – its header is the reference; these must match).
 
 import { isQuetzal, QUETZAL_HACK_ID } from './live/quetzal.mjs';
+import { hackOff } from './hackprofiles.mjs';
 
 /** Systems the link host plays: GB/GBC (SameBoy), GBA (mGBA), DS (melonDS). */
 export const LINK_SYSTEMS = ['gba', 'gb', 'gbc', 'nds'];
@@ -9,11 +10,12 @@ export const MAX_LINK_SEATS = 4;
 /**
  * Can a run's game (manifest.game: { system, code, title, hackId }) link at all? Its system's, unless it is a ROM hack
  * whose link was never checked and that changed too much to assume it works: Pokémon Quetzal (its own Pokémon, structs
- * and multiplayer – shared/live/quetzal.mjs). → null (it can) or why not: 'system' | 'hack'.
+ * and multiplayer – shared/live/quetzal.mjs), or one whose profile switches it off (shared/hackprofiles.mjs – Boundless
+ * Black 2). → null (it can) or why not: 'system' | 'hack'.
  */
 export function linkUnavailable(game) {
   if (!LINK_SYSTEMS.includes(game?.system)) return 'system';
-  if (game.hackId === QUETZAL_HACK_ID || isQuetzal(game)) return 'hack';
+  if (game.hackId === QUETZAL_HACK_ID || isQuetzal(game) || hackOff(game, 'link')) return 'hack';
   return null;
 }
 

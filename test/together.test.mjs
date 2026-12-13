@@ -157,7 +157,7 @@ test('bag: Gen 4 – Medicine, 999 a stack, the TM pocket never read', () => {
   assert.ok(!C.bagItems(e, m.read, st).some((x) => x.item === 425));
 });
 
-test('bag: Gen 7 (Sun) – a u32 slot: the count changes, the sort index and NEW mark stay; a stack that runs out moves the rest up', () => {
+test('bag: Gen 7 (Sun) – a u32 slot: the count changes, the sort index and NEW mark stay; a stack that runs out keeps its id with count 0, as the game leaves it', () => {
   const e = findEntry(TABLE, { platform: '3ds', titleId: '0004000000164800' });
   const base = 0x330d5934;
   const m = memory();
@@ -170,10 +170,75 @@ test('bag: Gen 7 (Sun) – a u32 slot: the count changes, the sort index and NEW
   const u32 = (a) => { const b = m.read(a, 4); return (b[0] | (b[1] << 8) | (b[2] << 16) | (b[3] << 24)) >>> 0; };
   assert.equal(C.removeItem(e, m, {}, 4, 3, { pocket: 'items' }).ok, true);
   assert.equal(u32(base), (4 | (7 << 10) | (3 << 20)) >>> 0, 'count 7, sort index kept');
+  const n = m.writes;
   assert.equal(C.removeItem(e, m, {}, 4, 7, { pocket: 'items' }).ok, true);
-  assert.equal(u32(base), (13 | (2 << 10) | (5 << 20) | 0x40000000) >>> 0, 'the Potion moved up as it was');
-  assert.equal(u32(base + 4), 0);
+  assert.equal(m.writes - n, 1, 'one write of one slot – never the rest of the pocket (3.0.1: up to 1.7 KB, more than the 3DS host takes)');
+  assert.equal(u32(base), 4, 'the Poké Ball’s id, count 0 – what the game leaves when the last one goes (#45)');
+  assert.equal(u32(base + 4), (13 | (2 << 10) | (5 << 20) | 0x40000000) >>> 0, 'the Potion where it was');
+  assert.deepEqual(GI.giftList(7, C.bagItems(e, m.read, {})), [{ item: 13, count: 2, pocket: 'items' }], 'the emptied slot isn’t offered');
+  assert.deepEqual(C.removeItem(e, m, {}, 4, 1, { pocket: 'items' }), { error: 'missing' });
+  // given back (or one picked up again): onto its own slot, not into a new one
+  assert.equal(C.bagRoom(e, m.read, {}, 4, 999, { pocket: 'items' }), true);
+  assert.equal(C.bagRoom(e, m.read, {}, 4, 1000, { pocket: 'items' }), false);
+  assert.deepEqual(C.addItem(e, m, {}, 4, 2, { pocket: 'items' }), { ok: true, before: 0, after: 2, added: 2 });
+  assert.equal(u32(base), (4 | (2 << 10)) >>> 0);
+  assert.equal(u32(base + 8), 0, 'no second Poké Ball slot');
   assert.deepEqual(C.removeItem(e, m, {}, 845, 1, { pocket: 'key' }), { error: 'unsupported' }, 'the key pocket: never');
+});
+
+/**
+ * The 3DS player and host (web/lib/ctrplayer.mjs write, native/ctr-host/ctrhost.c mem_write) over `m`: a write answers
+ * later, at most 256 bytes inside one 4 KB page (false past that – never sent), and only while the old bytes are still
+ * there ({ ok: false, why: 'changed' }). `refuse(addr)`: the host refuses that write ('changed').
+ */
+function ctrPlayer(m, { refuse = () => false } = {}) {
+  const p = {
+    sent: [],
+    read: m.read,
+    write(addr, bytes) {
+      if (!bytes.length || bytes.length > 256 || (addr & 0xfff) + bytes.length > 0x1000) return Promise.resolve(false);
+      p.sent.push([addr, bytes.length]);
+      if (refuse(addr)) return Promise.resolve({ ok: false, why: 'changed' });
+      m.write(addr, bytes);
+      return Promise.resolve(true);
+    },
+  };
+  return p;
+}
+
+test('bag: Gen 6 (X/Y) – a stack that runs out: the used slots behind it move up, in pieces the 3DS host takes; one refused puts the others back', async () => {
+  const e = entry({ platform: '3ds', titleId: '0004000000055D00' });
+  const base = 0x08c67564; // X/Y 1.5: Berries at +0xA68 run across the page at 0x08C68000
+  const berries = base + 0xa68;
+  const fill = (m) => {
+    for (let i = 0; i < 80; i++) m.poke(base + i * 4, slot(1 + i, 10)); // Items: 80 stacks
+    for (let i = 0; i < 72; i++) m.poke(berries + i * 4, slot(149 + (i % 60), i + 1));
+    return m;
+  };
+  const read = (m, a) => { const b = m.read(a, 4); return [b[0] | (b[1] << 8), b[2] | (b[3] << 8)]; };
+  const m = fill(memory());
+  const p = ctrPlayer(m);
+  // the first berry stack runs out: the 71 behind it move up (288 bytes with the emptied last slot) – across the page
+  assert.deepEqual(await C.removeItem(e, p, { g67: 0 }, 149, 1, { pocket: 'berries' }), { ok: true, before: 1, after: 0, removed: 1 });
+  assert.deepEqual(p.sent, [[berries, 0x08c68000 - berries], [0x08c68000, 288 - (0x08c68000 - berries)]]);
+  for (let i = 0; i < 71; i++) assert.deepEqual(read(m, berries + i * 4), [149 + ((i + 1) % 60), i + 2], `slot ${i}`);
+  assert.deepEqual(read(m, berries + 71 * 4), [0, 0]);
+  assert.deepEqual(read(m, base), [1, 10], 'the Items pocket untouched');
+  // the first of 80 Items stacks: 320 bytes, inside one page – two pieces (256 at most)
+  p.sent.length = 0;
+  assert.equal((await C.removeItem(e, p, { g67: 0 }, 1, 10, { pocket: 'items' })).ok, true);
+  assert.deepEqual(p.sent, [[base, 256], [base + 256, 64]]);
+  assert.deepEqual([read(m, base), read(m, base + 78 * 4), read(m, base + 79 * 4)], [[2, 10], [80, 10], [0, 0]]);
+  // the last stack: one write of one slot (the empty slots behind it aren't written)
+  p.sent.length = 0;
+  assert.equal((await C.removeItem(e, p, { g67: 0 }, 80, 10, { pocket: 'items' })).ok, true);
+  assert.deepEqual(p.sent, [[base + 78 * 4, 4]]);
+  // the host refuses the last piece: the pieces that went in are put back – the pocket as it was, no berry twice
+  const m2 = fill(memory());
+  const p2 = ctrPlayer(m2, { refuse: (a) => a === 0x08c68000 });
+  const before = Array.from(m2.read(berries, 72 * 4));
+  assert.deepEqual(await C.removeItem(e, p2, { g67: 0 }, 149, 1, { pocket: 'berries' }), { error: 'changed' });
+  assert.deepEqual(Array.from(m2.read(berries, 72 * 4)), before);
 });
 
 // ---- the protocol -----------------------------------------------------------------------------------------------------
