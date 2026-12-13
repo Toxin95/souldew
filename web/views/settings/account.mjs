@@ -1,6 +1,6 @@
 // Settings › Account: the souldew account. Signed out – what it is for and "Sign in with Discord" (nothing else in the
 // app needs it). Signed in – who you are (Discord name and picture, handle, friend code), privacy and presence, the
-// opt-in for showing your runs, souldew+ and linking a membership, your data (export, delete) and signing out.
+// opt-in for showing your runs, what the Community shows of you (./hubprivacy.mjs), souldew+ and linking a membership, your data (export, delete) and signing out.
 import { html, useState, useEffect } from '/vendor/htm-preact.mjs';
 import { t, ago } from '../../lib/i18n.mjs';
 import { Icon } from '../../lib/icons.mjs';
@@ -15,6 +15,7 @@ import { askToJoinAllowed, setAskToJoin } from '../../lib/friendpresence.mjs';
 import { Avatar, Badges, CodeChip } from '../social.mjs';
 import { Item, Group, Check } from './parts.mjs';
 import { PlusShowcase } from './cosmetics.mjs';
+import { HubPrivacy } from './hubprivacy.mjs';
 
 const tierName = (tier) => ({ plus: 'souldew+', patron: t('acct.patronTier', 'souldew+ · Legend'), supporter: t('acct.supporter', 'Supporter') }[tier] || t('acct.tierNone', 'No membership'));
 const dateOf = (ms) => (ms ? new Date(ms).toLocaleDateString(document.documentElement.lang || undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '');
@@ -339,6 +340,7 @@ export function AccountSection({ toast }) {
       <${Item} id="account">${!acct.known ? html`<p class="muted small">${t('common.loading', 'Loading …')}</p>` : on ? parts.who : html`<${SignedOut} acct=${acct} toast=${toast} />`}<//>
     <//>
     ${on && parts.privacy && html`<${Group} title=${t('acct.privacy', 'Privacy')}><${Item} id="account-privacy">${parts.privacy}<//><//>`}
+    ${on && html`<${Group} title=${t('hub.set.title', 'Community')}><${Item} id="account-hub"><${HubPrivacy} /><//><//>`}
     ${on && parts.plus && html`<${Group} title="souldew+"><${Item} id="plus">${parts.plus}<//><//>`}
     ${acct.known && !on && html`<${Group} title="souldew+"><${Item} id="plus-show"><div class="stack">
       <p class="small muted">${t('acct.plusText2', 'souldew stays free. If you support it on Buy Me a Coffee, souldew+ adds banners, frames and nameplates for your profile, the colour themes and everything for your handheld. Supporter gets a badge and the 3D launch with your own handheld.')}</p>

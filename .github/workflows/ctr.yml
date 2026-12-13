@@ -4,7 +4,9 @@ name: 3DS part (Windows, Linux)
 # native/azahar-patch/*.patch – for Windows and Linux, as tools/ctr/<platform>/ artifacts the app packages bundle
 # (release.yml, windows.yml and linux.yml call this workflow). macOS: `npm run ctr` on a Mac (docs/DEVELOPMENT.md).
 # The core is built the way Azahar's own CI builds it (.github/workflows/libretro.yml in azahar-emu/azahar): Linux
-# with gcc 12 on Ubuntu 22.04, Windows cross-compiled in libretro's MXE container.
+# with gcc 12 on Ubuntu 22.04, Windows cross-compiled in libretro's MXE container – on both without keys
+# (-DENABLE_BUILTIN_KEYBLOB=OFF -DSOULDEW_NO_KEYS=ON, native/azahar-patch/souldew-without-keys.patch); `build-ctr.mjs
+# --check` fails on a core that still holds Azahar's built-in key blob (scripts/ctrkeys.mjs).
 
 on:
   workflow_call:
@@ -62,7 +64,8 @@ jobs:
           export CTR_VULKAN_INCLUDE="$PWD/_ref/azahar-$AZAHAR_TAG/externals/vulkan-headers/include"
           node scripts/build-ctr.mjs --azahar "$AZAHAR_TAG" --src "_ref/azahar-$AZAHAR_TAG"
           strip -s tools/ctr/linux-x64/azahar_libretro.so tools/ctr/linux-x64/ctrhost
-      - run: node scripts/build-ctr.mjs --check
+      - name: Complete, no key blob
+        run: node scripts/build-ctr.mjs --check
       - name: The host starts and loads the core
         run: |
           set +e
@@ -110,7 +113,7 @@ jobs:
           SRC="$PWD/_ref/azahar-$AZAHAR_TAG"
           docker pull "$IMAGE"
           docker run --rm --user root -v "$SRC:$SRC" -w "$SRC" "$IMAGE" bash -lc "\
-            x86_64-w64-mingw32.static-cmake -DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF -G Ninja . -B build/windows-x86_64 && \
+            x86_64-w64-mingw32.static-cmake -DENABLE_LIBRETRO=ON -DENABLE_LTO=OFF -DENABLE_BUILTIN_KEYBLOB=OFF -DSOULDEW_NO_KEYS=ON -G Ninja . -B build/windows-x86_64 && \
             x86_64-w64-mingw32.static-cmake --build build/windows-x86_64 --target citra_libretro --config Release -j \$(nproc) && \
             x86_64-w64-mingw32.static-strip -s build/windows-x86_64/bin/Release/azahar_libretro.dll"
       - name: Build the host, put the part together
@@ -121,7 +124,7 @@ jobs:
           export CTR_VULKAN_INCLUDE="$PWD/_ref/azahar-$AZAHAR_TAG/externals/vulkan-headers/include"
           node scripts/build-ctr.mjs --platform win32-x64 --azahar "$AZAHAR_TAG" --core "_ref/azahar-$AZAHAR_TAG/build/windows-x86_64/bin/Release/azahar_libretro.dll"
           x86_64-w64-mingw32-strip -s tools/ctr/win32-x64/ctrhost.exe
-      - name: Complete, the core exports the souldew calls
+      - name: Complete, no key blob, the core exports the souldew calls
         run: |
           node scripts/build-ctr.mjs --platform win32-x64 --check
           sudo apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64 >/dev/null 2>&1 || true

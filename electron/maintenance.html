@@ -1,0 +1,80 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'self' 'unsafe-inline'">
+<title>souldew</title>
+<style>
+  :root { color-scheme: dark; --bg: #1b1a1f; --panel: #232229; --line: #34323c; --text: #ebe6da; --muted: #a8a299; --accent: #e0a458; --bad: #e07a6a; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; -webkit-user-select: none; user-select: none; }
+  body { display: flex; flex-direction: column; padding: 36px 40px 28px; gap: 18px; -webkit-app-region: drag; }
+  h1 { margin: 0; font-size: 19px; font-weight: 600; letter-spacing: 0.01em; }
+  .from { color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+  .phase { min-height: 21px; }
+  .bar { height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
+  .bar > i { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 4px; transition: width 0.2s ease; }
+  .bar.busy > i { width: 30%; animation: slide 1.4s ease-in-out infinite; }
+  @keyframes slide { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+  @media (prefers-reduced-motion: reduce) { .bar.busy > i { animation: none; width: 100%; opacity: 0.4; } }
+  .note { color: var(--muted); font-size: 12.5px; }
+  .error { color: var(--bad); }
+  body > * { flex-shrink: 0; }
+  .grow { flex: 1 1 0; min-height: 0; }
+  .buttons { display: flex; gap: 10px; justify-content: flex-end; -webkit-app-region: no-drag; }
+  button { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 7px 16px; cursor: pointer; }
+  button:hover { border-color: #4a4753; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #1b1a1f; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <h1 id="title"></h1>
+  <div class="from" id="from"></div>
+  <div class="phase" id="phase" role="status" aria-live="polite"></div>
+  <div class="bar" id="bar" role="progressbar" aria-valuemin="0" aria-valuemax="100"><i></i></div>
+  <div class="note" id="note"></div>
+  <div class="grow"></div>
+  <div class="buttons">
+    <button id="keepOld" hidden></button>
+    <button id="retry" class="primary" hidden></button>
+    <button id="cancel" hidden></button>
+  </div>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const fill = (s, vars) => Object.entries(vars).reduce((x, [k, v]) => x.split(`{${k}}`).join(v), s || '');
+  function render(s) {
+    if (!s) return;
+    const w = s.words || {};
+    document.documentElement.lang = new URLSearchParams(location.search).get('lang') || 'en';
+    document.title = w.title || 'souldew';
+    $('title').textContent = s.kind === 'error' ? w.failed : w.title;
+    $('from').textContent = fill(w.fromTo, { from: s.from, to: s.to });
+    const bar = $('bar');
+    const pct = s.kind === 'work' && s.total ? Math.min(100, Math.round((s.done / s.total) * 100)) : null;
+    bar.classList.toggle('busy', s.kind === 'work' && (s.phase === 'plan' || s.phase === 'finish' || pct === null));
+    bar.firstElementChild.style.width = s.kind === 'done' ? '100%' : pct === null ? '' : `${pct}%`;
+    bar.hidden = s.kind === 'error';
+    if (pct !== null) bar.setAttribute('aria-valuenow', String(pct)); else bar.removeAttribute('aria-valuenow');
+    const phase = $('phase');
+    phase.classList.toggle('error', s.kind === 'error');
+    phase.textContent = s.kind === 'error' ? s.error
+      : s.kind === 'done' ? w.done
+      : s.phase === 'copy' && s.total ? `${fill(w.copy, { done: s.doneText, total: s.totalText })} · ${pct} %`
+      : s.phase === 'verify' && s.total ? `${fill(w.verify, { done: s.doneText, total: s.totalText })} · ${pct} %`
+      : s.phase === 'finish' ? w.finish : w.plan;
+    $('note').textContent = s.kind === 'error' ? w.failedNote : s.kind === 'done' ? '' : w.keepOpen;
+    $('cancel').hidden = s.kind !== 'work';
+    $('cancel').textContent = w.cancel;
+    $('retry').hidden = s.kind !== 'error';
+    $('retry').textContent = w.retry;
+    $('keepOld').hidden = s.kind !== 'error';
+    $('keepOld').textContent = w.keepOld;
+  }
+  for (const id of ['cancel', 'retry', 'keepOld']) $(id).addEventListener('click', () => window.souldewMove.action(id));
+  window.souldewMove.onState(render);
+  window.souldewMove.state().then(render);
+</script>
+</body>
+</html>

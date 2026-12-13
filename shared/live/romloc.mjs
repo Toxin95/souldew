@@ -15,6 +15,8 @@
 // pairs with catches exactly like the table-based one (shared/live/location.mjs). Tables are found by their
 // structure (signature scans), not by fixed offsets; anything that doesn't validate gives null, never a guess.
 import { ndsHeader, listNdsFiles, parseNarc, ndsArm9, ndsFile } from '../nds.mjs';
+import { byteTable } from './charmap.mjs';
+import { baseCodeOf } from '../hackprofiles.mjs';
 
 const u16 = (b, o) => b[o] | (b[o + 1] << 8);
 const u32 = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
@@ -207,6 +209,7 @@ const FC_ARGS = [1, 1, 1, 1, 3, 1, 1, 0, 1, 0, 0, 2, 1, 1, 1, 0, 2, 1, 1, 1, 1, 
 function gen3String(rom, ptr, table, max = 40, ph = null) {
   if (ptr < 0x08000000 || ptr >= 0x08000000 + rom.length) return null;
   const o = ptr - 0x08000000;
+  const tb = byteTable(table);
   let s = '';
   for (let k = 0; k < max && o + k < rom.length; k++) {
     const c = rom[o + k];
@@ -227,7 +230,7 @@ function gen3String(rom, ptr, table, max = 40, ph = null) {
       s += ' ';
       continue;
     }
-    const ch = table[c.toString(16).toUpperCase().padStart(2, '0')];
+    const ch = tb[c];
     if (ch === undefined) return null;
     s += ch;
   }
@@ -688,17 +691,22 @@ const GEN5 = {
 };
 
 function gen5Family(code) {
-  const c = String(code || '').slice(0, 3).toUpperCase();
+  const c = baseCodeOf(code).slice(0, 3); // (a hack with a code of its own reads as its base game: shared/hackprofiles.mjs)
   if (c === 'IRB' || c === 'IRA') return 'bw';
   if (c === 'IRE' || c === 'IRD') return 'b2w2';
   return null;
 }
 
-/** Zone headers (a/0/1/2: one file, 48 bytes per zone) → zone id → location name index. */
+/**
+ * Zone headers (a/0/1/2: one file, 48 bytes per zone) → zone id → location name index (the byte at +0x1A). The byte
+ * after it holds 0, 4 or 12 in every zone of Black 2 and Blaze Black 2 Redux (checked): flags, its low two bits never
+ * set. A zone that sets them belongs to a hack with more than 256 places (Boundless Black 2's Johto), whose name index
+ * may go on in those bits – not checked, so such a zone has no place (0) rather than the wrong one.
+ */
 export function gen5ZoneLocations(zones) {
   if (!zones || zones.length < 48 * 50 || zones.length % 48) return null;
   const map = [];
-  for (let o = 0; o < zones.length; o += 48) map.push(zones[o + 0x1a]);
+  for (let o = 0; o < zones.length; o += 48) map.push(zones[o + 0x1b] & 3 ? 0 : zones[o + 0x1a]);
   return map;
 }
 

@@ -38,6 +38,24 @@ export const CTR_EXTENSIONS = ['3ds', 'cci', 'cxi', 'cia', '3dsx', 'zcci', 'zcxi
 /** Started by Azahar from the file (a .cia is installed in Azahar instead). */
 export const CTR_BOOTABLE = ['3ds', 'cci', 'cxi', '3dsx', 'zcci', 'zcxi', 'z3dsx'];
 
+/**
+ * A 3DS file that is installed, not started from the file (in CTR_EXTENSIONS, not CTR_BOOTABLE: .cia, .zcia) – by its
+ * name, path or ROM address ("/api/library/rom?id=…Pokemon%20Y.cia"). souldew's built-in player can't start it either:
+ * it plays in Azahar (File › Install CIA…).
+ */
+export function ctrInstallOnly(file) {
+  let s = String(file || '');
+  try {
+    s = decodeURIComponent(s);
+  } catch {
+    // (a path with a lone '%': as it is)
+  }
+  return [...s.matchAll(/\.(\w+)(?=$|&)/g)].some(([, e]) => {
+    const ext = e.toLowerCase();
+    return CTR_EXTENSIONS.includes(ext) && !CTR_BOOTABLE.includes(ext);
+  });
+}
+
 /** The four-letter game code of a product code ("CTR-P-EKJA" → "EKJA"), or ''. */
 export function gameCodeOf(productCode) {
   const m = /^(?:CTR|KTR)-[A-Z]-([A-Z0-9]{4})$/.exec(String(productCode || '').trim().toUpperCase());

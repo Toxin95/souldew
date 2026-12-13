@@ -4,6 +4,7 @@ import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeTheme, session,
 import { join, dirname, isAbsolute } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readFileSync, mkdirSync } from 'node:fs';
+import { rm } from 'node:fs/promises';
 import { setupUpdater } from './updater.mjs';
 import { appImageFromEnv, appImageRelaunch, autoCheckOn } from './update-core.mjs';
 import { applyInstallerChoices } from './installerchoices.mjs';
@@ -12,9 +13,12 @@ import { RENDERER_COOKIE } from '../server/lib/guard.mjs';
 import { randomBytes } from 'node:crypto';
 import { grantPicked } from '../server/lib/grants.mjs';
 import { chromiumSwitches, startDecision, crashDecision, gpuInfoSummary, safeGraphicsRequested, withoutSafeGraphics } from '../shared/gpu.mjs';
-import { sameOrigin, safeExternalUrl, subframeNavigationAllowed, permissionAllowed, isTrustedIpcSender, titleBarColors, initialWindowSize, signInUrl } from './guards.mjs';
+import { sameOrigin, safeExternalUrl, subframeNavigationAllowed, permissionAllowed, isTrustedIpcSender, titleBarColors, initialWindowSize, signInUrl, overviewNavigationAllowed, undockPlacement, OVERVIEW_PATH, UNDOCK_SIZES } from './guards.mjs';
 import { appLang, textsFor } from './texts.mjs';
 import { validUiScale, fitUiScale, windowChromeAt } from '../shared/uiscale.mjs';
+import { startMode, readPointer, writePointer, targetFor, planCopy, freeSpace, oldCopyInfo, removeOldCopy, forgetMovedAway, moveEntry, onFatDrive, largestFile, FAT_MAX, HEADROOM } from '../server/lib/datamove.mjs';
+import { samePath } from '../server/lib/fsutil.mjs';
+import { runMove, askMissing } from './maintenance.mjs';
 
 const here = dirname(fileURLToPath(import.meta.url));
 // An installed app takes no account service, dev pack or dev key from the environment (server/app.mjs DEV_SWITCHES –
@@ -31,7 +35,26 @@ if (WIN) app.setAppUserModelId('studio.soullink.app');
 // web storage (localStorage, EmulatorJS' IndexedDB) carry over after the rename. (macOS: ~/Library/Application
 // Support/SoulLink Studio, Windows: %APPDATA%\SoulLink Studio, Linux: ~/.config/SoulLink Studio – $XDG_CONFIG_HOME.)
 // An explicit --user-data-dir (tests, a second profile) still wins.
-if (!app.commandLine.hasSwitch('user-data-dir')) app.setPath('userData', join(app.getPath('appData'), 'SoulLink Studio'));
+// Settings › Games › Data folder can move it anywhere (server/lib/datamove.mjs): a small pointer file next to the
+// standard folder names the place – read here, before anything opens the data, so it survives updates, shortcuts and
+// deep links. A move itself happens on the next start, before the data is opened (electron/maintenance.mjs: a window
+// with its own empty browser profile shows it), as does the question when the chosen folder isn't there (a drive not
+// plugged in). SOULDEW_APPDATA_DIR (development only) puts the standard folder and the pointer elsewhere – tests.
+const APP_DATA = (!app.isPackaged && process.env.SOULDEW_APPDATA_DIR) || app.getPath('appData');
+const DEFAULT_DATA = join(APP_DATA, 'SoulLink Studio');
+const OWN_DATA_DIR = app.commandLine.hasSwitch('user-data-dir');
+let start = { mode: 'normal', dir: DEFAULT_DATA };
+if (!OWN_DATA_DIR) {
+  try {
+    start = startMode({ appData: APP_DATA, defaultDir: DEFAULT_DATA });
+  } catch (e) {
+    console.warn('data folder pointer unreadable:', e.message);
+  }
+  app.setPath('userData', start.mode === 'normal' ? start.dir : join(APP_DATA, 'souldew-maintenance'));
+}
+const MAINTENANCE = start.mode !== 'normal';
+// the data-move start's own browser profile is no longer needed once a normal start is under way
+if (!MAINTENANCE && !OWN_DATA_DIR) rm(join(APP_DATA, 'souldew-maintenance'), { recursive: true, force: true }).catch(() => {});
 // Boot chime + emulator audio without a prior click.
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 // The game must keep running when the window is covered by another app: without these Chromium treats an
@@ -87,7 +110,7 @@ function patchConfig(patch) {
 // Windows: what the player ticked on the installer's privacy page ("playing now", automatic update check) – into
 // config.json once, before the update check and the local server read it (electron/installerchoices.mjs). A silent
 // install (the in-app update) leaves no choices, so it changes nothing.
-if (primary) {
+if (primary && !MAINTENANCE) {
   const applied = applyInstallerChoices({ dir: app.getPath('userData'), readConfig, patchConfig });
   if (applied) console.log('installer choices applied:', JSON.stringify(applied));
 }
@@ -98,7 +121,9 @@ if (primary) {
 // A safe start (--safe-graphics, shared/gpu.mjs) draws without the graphics card and leaves the setting and its start
 // count alone: it is how a player whose window stays blank gets to Settings to pick another backend.
 const gpu = { backend: 'auto', switches: [], pending: false, safe: safeGraphicsRequested(process.argv, process.env) };
-if (primary) {
+// (the data-move window needs no graphics card – and must show on a computer whose chosen backend leaves windows blank)
+if (primary && MAINTENANCE) app.disableHardwareAcceleration();
+else if (primary) {
   if (gpu.safe) {
     app.disableHardwareAcceleration();
   } else {
@@ -148,13 +173,17 @@ async function boot() {
   // this computer that talks HTTP to 127.0.0.1 can't learn it
   const rendererSecret = randomBytes(32).toString('base64url');
   // deferAccount: the saved sign-in (and with it the keychain) only once the window is open – never on the way to it
-  const accountHelpers = { secureStore, openExternal: openSignIn, focus: focusWindow, packaged: app.isPackaged, rendererSecret, deferAccount: true };
-  const started = await startServer({ port: 47390, ...accountHelpers }).catch((e) => {
+  const accountHelpers = { secureStore, openExternal: openSignIn, focus: focusWindow, packaged: app.isPackaged, rendererSecret, deferAccount: true, discord: true };
+  // (development only: SOULDEW_PORT runs a second copy beside the installed app without taking its port – and with it
+  // the origin its page storage belongs to)
+  const port = (!app.isPackaged && Number(process.env.SOULDEW_PORT)) || 47390;
+  const started = await startServer({ port, ...accountHelpers }).catch((e) => {
     if (e.code !== 'EADDRINUSE') throw e;
     return startServer({ port: 0, ...accountHelpers });
   });
   serverUrl = started.url;
   goOffline = started.goOffline;
+  serverBusy = started.busy || null;
   await session.defaultSession.cookies.set({ url: serverUrl, name: RENDERER_COOKIE, value: rendererSecret, httpOnly: true, sameSite: 'strict', path: '/' });
   createWindow();
   started.loadAccount(); // in the background: the page shows "signed out" until it is done
@@ -328,6 +357,7 @@ function createWindow() {
   // in-game save asks first. The page reports that state with its texts in the UI language.
   win.webContents.on('did-navigate', () => {
     unsaved = null; // a reloaded page reports again once its game runs
+    closeUndocked(); // (the page that fed them is gone)
   });
   win.on('close', (e) => {
     if (closeOk || !unsaved) return lastMomentFirst(e);
@@ -350,7 +380,137 @@ function createWindow() {
   });
   win.on('closed', () => {
     win = null;
+    closeUndocked(); // (they live only beside the app window – and the app quits once all are gone)
   });
+}
+
+// ---- the play view's areas in windows of their own (web/overview.html, web/lib/overview.mjs) ---------------------------
+// "Everything but the game" (the companion window, a dashboard) or one area (place and rules, the battle helper, the
+// linked groups, the partners' games) in a window that can go to another screen. Created here, on the app window's
+// (trusted) request – the pages themselves still never open windows. Each gets its own preload with no IPC at all
+// (electron/overview-preload.cjs) and stays on its one page; its live data comes from the app window over a
+// BroadcastChannel (same origin, same session), read-only, and what it asks for goes back the same way. Place and size
+// are kept per area in config.json (undockBounds – the companion's also from the 3.2 overview window, overviewBounds)
+// and only used again while they are still on a connected screen; the first time an area goes to another screen if
+// there is one.
+const UNDOCK_GROUPS = Object.keys(UNDOCK_SIZES);
+const undocked = new Map(); // group → BrowserWindow
+const undockSave = new Map(); // group → timer
+function savedBounds(group) {
+  const c = readConfig();
+  return c.undockBounds?.[group] || (group === 'all' ? c.overviewBounds : null) || null;
+}
+function boundsNow(group) {
+  const w = undocked.get(group);
+  if (!w || w.isDestroyed()) return;
+  const b = w.getNormalBounds(); // (not the maximized / fullscreen size)
+  const c = readConfig();
+  const all = c.undockBounds && typeof c.undockBounds === 'object' && !Array.isArray(c.undockBounds) ? c.undockBounds : {};
+  const keep = Object.fromEntries(Object.entries(all).filter(([k]) => UNDOCK_GROUPS.includes(k)));
+  patchConfig({ undockBounds: { ...keep, [group]: { x: b.x, y: b.y, width: b.width, height: b.height } } });
+}
+/** The open area windows and the screen each is on (1-based, of how many): what the play view's pill says. */
+function undockState() {
+  let displays = [];
+  try {
+    displays = screen.getAllDisplays();
+  } catch {
+    // no display information
+  }
+  return [...undocked.entries()].filter(([, w]) => !w.isDestroyed()).map(([group, w]) => {
+    let display = 0;
+    try {
+      const d = screen.getDisplayMatching(w.getBounds());
+      display = displays.findIndex((x) => x.id === d.id) + 1;
+    } catch {
+      // unknown
+    }
+    return { group, display, displays: displays.length };
+  });
+}
+const tellUndock = () => send('undock', undockState());
+function closeUndocked(group = null) {
+  for (const [g, w] of [...undocked.entries()]) if ((!group || g === group) && !w.isDestroyed()) w.close();
+}
+function openUndock(group) {
+  if (!win || !serverUrl || !UNDOCK_GROUPS.includes(group)) return false;
+  const have = undocked.get(group);
+  if (have && !have.isDestroyed()) {
+    if (have.isMinimized()) have.restore();
+    have.showInactive(); // (to the front – the game keeps the keyboard)
+    have.moveTop();
+    return true;
+  }
+  // everything in one window replaces the single areas (they are in it)
+  if (group === 'all') for (const g of UNDOCK_GROUPS) if (g !== 'all') closeUndocked(g);
+  let displays = [];
+  try {
+    displays = screen.getAllDisplays().map((d) => d.workArea);
+  } catch {
+    // no display information – the system places it
+  }
+  const size = UNDOCK_SIZES[group];
+  const place = undockPlacement(savedBounds(group), displays, win.getBounds(), size, { other: true, fill: group === 'all' });
+  const own = new BrowserWindow({
+    ...place,
+    minWidth: size.minWidth,
+    minHeight: size.minHeight,
+    title: 'souldew',
+    backgroundColor: '#1b1a1f',
+    // the system's own frame and title bar on every platform (Linux: the desktop's decorations), no menu bar
+    ...(MAC ? {} : { autoHideMenuBar: true }),
+    ...((!app.isPackaged && !MAC) || LINUX ? { icon: join(here, '..', 'build', 'icon.png') } : {}),
+    show: false,
+    webPreferences: {
+      preload: join(here, 'overview-preload.cjs'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webviewTag: false,
+      spellcheck: false,
+      navigateOnDragDrop: false,
+      backgroundThrottling: false, // (it follows the game while the app window has the focus)
+      zoomFactor: ui.applied, // the interface size (Chromium keeps the zoom per origin – it follows the app window's)
+    },
+  });
+  undocked.set(group, own);
+  if (!MAC) own.setMenu(null); // (Windows / Linux: the app menu's shortcuts belong to the app window)
+  // it never opens anything – no windows, no other page, no other origin (subframes included)
+  own.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  own.webContents.on('will-navigate', (e) => {
+    if (!overviewNavigationAllowed(e.url, serverUrl)) e.preventDefault();
+  });
+  own.webContents.on('will-frame-navigate', (e) => {
+    if (e.isMainFrame ? !overviewNavigationAllowed(e.url, serverUrl) : e.url !== 'about:blank') e.preventDefault();
+  });
+  own.webContents.on('will-redirect', (e) => {
+    if (!overviewNavigationAllowed(e.url, serverUrl)) e.preventDefault();
+  });
+  own.webContents.on('will-attach-webview', (e) => e.preventDefault());
+  own.once('ready-to-show', () => {
+    if (own.isDestroyed()) return;
+    own.showInactive(); // next to the game without taking the keyboard from it
+    tellUndock();
+  });
+  const later = () => {
+    clearTimeout(undockSave.get(group));
+    undockSave.set(group, setTimeout(() => {
+      boundsNow(group);
+      tellUndock(); // (it may be on another screen now)
+    }, 800));
+  };
+  own.on('move', later);
+  own.on('resize', later);
+  own.on('close', () => {
+    clearTimeout(undockSave.get(group));
+    boundsNow(group);
+  });
+  own.on('closed', () => {
+    if (undocked.get(group) === own) undocked.delete(group);
+    tellUndock();
+  });
+  own.loadURL(new URL(`${OVERVIEW_PATH}?group=${group}`, serverUrl).href);
+  return true;
 }
 
 let unsaved = null; // { title, text, keep, quit } while the running game has unsaved in-game progress
@@ -556,6 +716,93 @@ handle('reveal', (e, path) => {
 });
 handle('open-external', (e, url) => openExternalSafe(url));
 handle('app-info', () => ({ version: app.getVersion(), packaged: app.isPackaged, dataDir: app.getPath('userData'), platform: process.platform }));
+// the play view's areas in windows of their own (openUndock above): open one / bring it forward, close one (or all),
+// which are open – the 3.2 overview window is the companion ("all")
+handle('undock-open', (e, group) => openUndock(String(group)));
+handle('undock-close', (e, group) => {
+  closeUndocked(typeof group === 'string' && UNDOCK_GROUPS.includes(group) ? group : null);
+});
+handle('undock-state', () => undockState());
+handle('overview-open', () => openUndock('all'));
+handle('overview-close', () => closeUndocked('all'));
+handle('overview-state', () => undocked.has('all'));
+
+// ---- Settings › Games › Data folder (server/lib/datamove.mjs) ------------------------------------------------------------
+// The page asks what the folder is, picks a new place (the native dialog – the page never hands in a path), and confirms
+// what it was told; the move happens on the next start. Never while a game or a build is going.
+let dataTarget = null; // { kind: 'move' | 'adopt', to } – the last checked place, the only one "apply" acts on
+let moveScheduled = null; // the pointer as it was before a move was put in it (a quit that's called off puts it back)
+function dataFolderInfo() {
+  const dir = app.getPath('userData');
+  const old = OWN_DATA_DIR ? null : oldCopyInfo(dir);
+  return {
+    available: !OWN_DATA_DIR,
+    dir,
+    defaultDir: DEFAULT_DATA,
+    isDefault: samePath(dir, DEFAULT_DATA),
+    oldCopy: old,
+  };
+}
+const busyNow = () => (awake !== null ? 'game' : serverBusy?.() || null);
+let serverBusy = null;
+handle('data-folder', () => dataFolderInfo());
+handle('data-folder-pick', async (e, which) => {
+  dataTarget = null;
+  if (OWN_DATA_DIR) return { ok: false, reason: 'ownDir' };
+  const from = app.getPath('userData');
+  let picked = DEFAULT_DATA;
+  if (which !== 'default') {
+    const t = mainTexts();
+    const r = await dialog.showOpenDialog(win, {
+      title: t('set.dataPickTitle', 'Choose where souldew keeps its data'),
+      buttonLabel: t('set.dataPickButton', 'Choose'),
+      properties: ['openDirectory', 'createDirectory', 'promptToCreate'],
+    });
+    if (r.canceled || !r.filePaths?.[0]) return { ok: false, reason: 'cancelled' };
+    picked = r.filePaths[0];
+  }
+  const target = targetFor({ from, picked });
+  if (target.reason === 'hasData') {
+    dataTarget = { kind: 'adopt', to: target.to };
+    return { ok: false, reason: 'hasData', to: target.to };
+  }
+  if (!target.ok) return { ok: false, reason: target.reason, to: target.to };
+  const plan = await planCopy(from);
+  // a FAT32 drive takes no file over 4 GB – a 3DS game often is
+  if (largestFile(plan) > FAT_MAX && onFatDrive(target.to) === true) return { ok: false, reason: 'tooBig', to: target.to };
+  const free = freeSpace(target.to);
+  const fits = free == null || free >= plan.bytes + HEADROOM;
+  if (fits) dataTarget = { kind: 'move', to: target.to };
+  return { ok: fits, reason: fits ? null : 'space', to: target.to, need: plan.bytes, free, files: plan.files.length };
+});
+handle('data-folder-apply', (e, kind) => {
+  const target = dataTarget;
+  if (!target || target.kind !== kind) return { ok: false, reason: 'nothing' };
+  const busy = busyNow();
+  if (busy) return { ok: false, reason: busy };
+  const p = readPointer(APP_DATA);
+  moveScheduled = p;
+  if (target.kind === 'move') writePointer(APP_DATA, { dir: p.dir, previous: p.previous, move: moveEntry(app.getPath('userData'), target.to) });
+  else {
+    writePointer(APP_DATA, { dir: samePath(target.to, DEFAULT_DATA) ? null : target.to, previous: null, move: null });
+    forgetMovedAway(target.to);
+  }
+  dataTarget = null;
+  relaunching = true;
+  app.quit();
+  return { ok: true };
+});
+app.on('sls-quit-cancelled', () => {
+  if (!moveScheduled) return;
+  writePointer(APP_DATA, moveScheduled); // (the folder stays as it was)
+  moveScheduled = null;
+});
+handle('data-folder-remove-old', async () => {
+  const info = dataFolderInfo();
+  if (!info.oldCopy) return { ok: false, reason: 'noOldCopy' };
+  const r = await removeOldCopy({ dataDir: info.dir, appData: APP_DATA });
+  return { ok: true, ...r };
+});
 // The graphics backend this session runs with (Settings compares it with the saved one) and, for "Save diagnostics",
 // the switches, Chromium's feature status and the graphics cards with their drivers.
 handle('gpu-info', async () => {
@@ -621,13 +868,17 @@ app.on('second-instance', () => {
 app.on('window-all-closed', () => app.quit());
 
 // Quitting with a game running: the anonymous "playing now" count (server/lib/presence.mjs) hears "stopped" first –
-// at most 1.5 s, offline it gives up silently. Called off ("keep playing"): the next quit tells it again.
+// at most 1.5 s, offline it gives up silently – and Discord stops showing "Playing souldew" (server/lib/discordactivity.mjs,
+// at most 0.8 s; Discord would clear it anyway when the socket closes). Called off ("keep playing"): the next quit tells it again.
 let presenceStopped = false;
 app.on('before-quit', (e) => {
   if (presenceStopped || !serverUrl) return; // (no server, no game)
   presenceStopped = true;
   e.preventDefault();
-  import('../server/lib/presence.mjs').then((m) => m.stopPresence(1500)).catch(() => {}).finally(() => app.quit());
+  Promise.all([
+    import('../server/lib/presence.mjs').then((m) => m.stopPresence(1500)).catch(() => {}),
+    import('../server/lib/discordactivity.mjs').then((m) => m.stopDiscordActivity(800)).catch(() => {}),
+  ]).finally(() => app.quit());
 });
 app.on('sls-quit-cancelled', () => {
   presenceStopped = false;
@@ -650,8 +901,26 @@ function setupPermissions() {
   ses.setDevicePermissionHandler(() => false);
 }
 
+/** Start again at once (the data-move start is done, or the folder it waited for is there): Linux' AppImage as the updater does. */
+function relaunchNow() {
+  const appImage = app.isPackaged && LINUX ? appImageFromEnv() : null;
+  if (appImage) app.relaunch(appImageRelaunch(appImage, process.argv));
+  else app.relaunch();
+  app.exit(0);
+}
+
 app.whenReady().then(async () => {
   if (!primary) return;
+  if (MAINTENANCE) {
+    try {
+      if (start.mode === 'move') await runMove({ appData: APP_DATA, defaultDir: DEFAULT_DATA, move: start.move, relaunch: relaunchNow });
+      else await askMissing({ appData: APP_DATA, defaultDir: DEFAULT_DATA, dir: start.dir, relaunch: relaunchNow });
+    } catch (e) {
+      dialog.showErrorBox(mainTexts()('app.startFailed', 'souldew couldn’t start'), String(e?.stack || e));
+      app.exit(1);
+    }
+    return;
+  }
   setupPermissions();
   buildMenu();
   setupUpdater({ send, trusted, autoCheck: () => autoCheckOn(readConfig()) });

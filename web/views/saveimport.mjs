@@ -22,7 +22,7 @@ const ACCEPT = {
 /** The query naming the save: a solo game's library id, or a run player's slot. */
 export const importQuery = (target) => (target.runId ? `run=${target.runId}&slot=${target.slot}` : `id=${encodeURIComponent(target.id)}`);
 
-/** Where "Save a copy" downloads the save from (the server's plain .sav – what other emulators and flash carts read). */
+/** Where "Save a copy" downloads the save from (the server's plain .sav – what other emulators and flash carts read; a 3DS game's save folder as a zip). */
 export const exportUrl = (target) => (target.runId ? `/api/runs/${target.runId}/download?what=save&slot=${target.slot}` : `/api/saves/solo/download?id=${encodeURIComponent(target.id)}`);
 
 /** The family names of shared/savefile.mjs, as the player reads them. */
@@ -217,7 +217,7 @@ export function SaveImportDialog({ target, onClose, onDone }) {
           <input ref=${fileRef} type="file" class="sr-only" accept=${isCtr ? undefined : ACCEPT[target.system] || '.sav'} onChange=${(e) => { pick(e.target.files); e.target.value = ''; }} /></label>
         ${isCtr && html`<label class="btn ghost"><${Icon} name="folder" size=${16} />${t('simp.pickFolder', 'Choose a backup folder …')}
           <input ref=${dirRef} type="file" class="sr-only" webkitdirectory="" onChange=${(e) => { pick([...e.target.files], 'files'); e.target.value = ''; }} /></label>`}
-        ${!isCtr && last?.hasSave && html`<a class="btn ghost" href=${exportUrl(target)} download="" title=${t('simp.copyHint', 'Your current save as a plain .sav – other emulators and flash carts read it.')}>
+        ${last?.hasSave && html`<a class="btn ghost" href=${exportUrl(target)} download="" title=${isCtr ? t('board.fileSave3ds', 'A zip with the game’s save folder – PKHeX opens the file “main” in it, Checkpoint takes the folder.') : t('simp.copyHint', 'Your current save as a plain .sav – other emulators and flash carts read it.')}>
           <${Icon} name="download" size=${16} />${t('simp.copy', 'Save a copy first')}</a>`}
       </div>`}
       ${busy && !check && html`<p class="small muted">${t('simp.reading', 'Reading the file …')}</p>`}

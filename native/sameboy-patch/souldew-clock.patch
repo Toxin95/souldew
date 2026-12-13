@@ -1,0 +1,311 @@
+diff --git a/Core/gb.c b/Core/gb.c
+index e6d6c12..3548d8d 100644
+--- a/Core/gb.c
++++ b/Core/gb.c
+@@ -12,6 +12,8 @@
+ #include "random.h"
+ #include "gb.h"
+ 
++int64_t GB_souldew_clock_offset = 0; /* (souldew, see gb.h) */
++
+ 
+ void GB_attributed_logv(GB_gameboy_t *gb, GB_log_attributes_t attributes, const char *fmt, va_list args)
+ {
+@@ -818,7 +820,7 @@ static void fill_tpp1_save_data(GB_gameboy_t *gb, tpp1_rtc_save_t *data)
+     data->version = BE16(0x100);
+     data->mr4 = gb->tpp1_mr4;
+     data->reserved = 0;
+-    data->last_rtc_second = LE64(time(NULL));
++    data->last_rtc_second = LE64(GB_clock_now());
+     unrolled for (unsigned i = 4; i--;) {
+         data->rtc_data[i] = gb->rtc_real.data[i ^ 3];
+     }
+@@ -886,7 +888,7 @@ int GB_save_battery_to_buffer(GB_gameboy_t *gb, uint8_t *buffer, size_t size)
+         rtc_save.vba64.rtc_latched.hours = gb->rtc_latched.hours;
+         rtc_save.vba64.rtc_latched.days = gb->rtc_latched.days;
+         rtc_save.vba64.rtc_latched.high = gb->rtc_latched.high;
+-        rtc_save.vba64.last_rtc_second = LE64(time(NULL));
++        rtc_save.vba64.last_rtc_second = LE64(GB_clock_now());
+         memcpy(buffer + gb->mbc_ram_size, &rtc_save.vba64, sizeof(rtc_save.vba64));
+     }
+ 
+@@ -946,7 +948,7 @@ int GB_save_battery(GB_gameboy_t *gb, const char *path)
+         rtc_save.vba64.rtc_latched.hours = gb->rtc_latched.hours;
+         rtc_save.vba64.rtc_latched.days = gb->rtc_latched.days;
+         rtc_save.vba64.rtc_latched.high = gb->rtc_latched.high;
+-        rtc_save.vba64.last_rtc_second = LE64(time(NULL));
++        rtc_save.vba64.last_rtc_second = LE64(GB_clock_now());
+         if (fwrite(&rtc_save.vba64, 1, sizeof(rtc_save.vba64), f) != sizeof(rtc_save.vba64)) {
+             fclose(f);
+             return EIO;
+@@ -985,7 +987,7 @@ void GB_load_battery_from_buffer(GB_gameboy_t *gb, const uint8_t *buffer, size_t
+         
+         load_tpp1_save_data(gb, &rtc_save);
+         
+-        if (gb->last_rtc_second > time(NULL)) {
++        if (gb->last_rtc_second > GB_clock_now()) {
+             /* We must reset RTC here, or it will not advance. */
+             goto reset_rtc;
+         }
+@@ -1004,7 +1006,7 @@ void GB_load_battery_from_buffer(GB_gameboy_t *gb, const uint8_t *buffer, size_t
+         gb->huc3.alarm_minutes = LE16(rtc_save.alarm_minutes);
+         gb->huc3.alarm_days = LE16(rtc_save.alarm_days);
+         gb->huc3.alarm_enabled = rtc_save.alarm_enabled;
+-        if (gb->last_rtc_second > time(NULL)) {
++        if (gb->last_rtc_second > GB_clock_now()) {
+             /* We must reset RTC here, or it will not advance. */
+             goto reset_rtc;
+         }
+@@ -1051,9 +1053,10 @@ void GB_load_battery_from_buffer(GB_gameboy_t *gb, const uint8_t *buffer, size_t
+         default:
+             goto reset_rtc;
+     }
+-    if (gb->last_rtc_second > time(NULL)) {
+-        /* We must reset RTC here, or it will not advance. */
+-        goto reset_rtc;
++    if (gb->last_rtc_second > GB_clock_now()) {
++        /* souldew: a clock ahead of the game clock setting goes back by the difference (upstream resets it, and the
++           game then asks for the time) */
++        GB_souldew_rtc_rewind(gb, GB_clock_now());
+     }
+ 
+     if (gb->last_rtc_second < 852076800) { /* 1/1/97. There weren't any RTC games that time,
+@@ -1061,11 +1064,11 @@ void GB_load_battery_from_buffer(GB_gameboy_t *gb, const uint8_t *buffer, size_t
+                                             really RTC data. */
+         goto reset_rtc;
+     }
+-    GB_rtc_set_time(gb, time(NULL));
++    GB_rtc_set_time(gb, GB_clock_now());
+     goto exit;
+     
+ reset_rtc:
+-    gb->last_rtc_second = time(NULL);
++    gb->last_rtc_second = GB_clock_now();
+     gb->rtc_real.high |= 0x80; /* This gives the game a hint that the clock should be reset. */
+     if (gb->cartridge_type->mbc_type == GB_HUC3) {
+         gb->huc3.days = 0xFFFF;
+@@ -1098,7 +1101,7 @@ int GB_load_battery(GB_gameboy_t *gb, const char *path)
+         
+         load_tpp1_save_data(gb, &rtc_save);
+         
+-        if (gb->last_rtc_second > time(NULL)) {
++        if (gb->last_rtc_second > GB_clock_now()) {
+             /* We must reset RTC here, or it will not advance. */
+             goto reset_rtc;
+         }
+@@ -1117,7 +1120,7 @@ int GB_load_battery(GB_gameboy_t *gb, const char *path)
+         gb->huc3.alarm_days = LE16(rtc_save.alarm_days);
+         gb->huc3.alarm_enabled = rtc_save.alarm_enabled;
+ 
+-        if (gb->last_rtc_second > time(NULL)) {
++        if (gb->last_rtc_second > GB_clock_now()) {
+             /* We must reset RTC here, or it will not advance. */
+             goto reset_rtc;
+         }
+@@ -1163,9 +1166,10 @@ int GB_load_battery(GB_gameboy_t *gb, const char *path)
+         default:
+             goto reset_rtc;
+     }
+-    if (gb->last_rtc_second > time(NULL)) {
+-        /* We must reset RTC here, or it will not advance. */
+-        goto reset_rtc;
++    if (gb->last_rtc_second > GB_clock_now()) {
++        /* souldew: a clock ahead of the game clock setting goes back by the difference (upstream resets it, and the
++           game then asks for the time) */
++        GB_souldew_rtc_rewind(gb, GB_clock_now());
+     }
+ 
+     if (gb->last_rtc_second < 852076800) { /* 1/1/97. There weren't any RTC games that time,
+@@ -1173,11 +1177,11 @@ int GB_load_battery(GB_gameboy_t *gb, const char *path)
+                                             really RTC data. */
+         goto reset_rtc;
+     }
+-    GB_rtc_set_time(gb, time(NULL));
++    GB_rtc_set_time(gb, GB_clock_now());
+     goto exit;
+     
+ reset_rtc:
+-    gb->last_rtc_second = time(NULL);
++    gb->last_rtc_second = GB_clock_now();
+     gb->rtc_real.high |= 0x80; /* This gives the game a hint that the clock should be reset. */
+     if (gb->cartridge_type->mbc_type == GB_HUC3) {
+         gb->huc3.days = 0xFFFF;
+@@ -1720,7 +1724,7 @@ static void GB_reset_internal(GB_gameboy_t *gb, bool quick)
+     
+     GB_reset_mbc(gb);
+     
+-    gb->last_rtc_second = time(NULL);
++    gb->last_rtc_second = GB_clock_now();
+     gb->cgb_ram_bank = 1;
+     gb->io_registers[GB_IO_JOYP] = 0xCF;
+     gb->mbc_ram_size = mbc_ram_size;
+@@ -1998,7 +2002,7 @@ unsigned GB_time_to_alarm(GB_gameboy_t *gb)
+     if (gb->cartridge_type->mbc_type != GB_HUC3) return 0;
+     if (!gb->huc3.alarm_enabled) return 0;
+     if (!(gb->huc3.alarm_days & 0x2000)) return 0;
+-    unsigned current_time = (gb->huc3.days & 0x1FFF) * 24 * 60 * 60 + gb->huc3.minutes * 60 + (time(NULL) % 60);
++    unsigned current_time = (gb->huc3.days & 0x1FFF) * 24 * 60 * 60 + gb->huc3.minutes * 60 + (GB_clock_now() % 60);
+     unsigned alarm_time = (gb->huc3.alarm_days & 0x1FFF) * 24 * 60 * 60 + gb->huc3.alarm_minutes * 60;
+     if (current_time > alarm_time) return 0;
+     return alarm_time - current_time;
+diff --git a/Core/gb.h b/Core/gb.h
+index 8773702..6cf1b1d 100644
+--- a/Core/gb.h
++++ b/Core/gb.h
+@@ -9,6 +9,13 @@ extern "C" {
+ #include <stdalign.h>
+ #include <time.h>
+ 
++/* souldew: the game clock setting – a cartridge clock synced to the host runs at the computer's time plus this many
++   seconds (0: the computer's time). Set by the frontend before a game's battery save or save state loads (the libretro
++   option "sameboy_souldew_clock", the link host's solo mode). A clock found ahead of it (the setting went back) is
++   turned back by the difference instead of standing still or being reset. */
++extern int64_t GB_souldew_clock_offset;
++#define GB_clock_now() ((uint64_t)((int64_t)time(NULL) + GB_souldew_clock_offset))
++
+ #ifndef GB_DISABLE_CHEAT_SEARCH
+ #ifdef GB_DISABLE_CHEATS
+ #define GB_DISABLE_CHEAT_SEARCH
+diff --git a/Core/memory.c b/Core/memory.c
+index 876a717..c60d4d6 100644
+--- a/Core/memory.c
++++ b/Core/memory.c
+@@ -989,13 +989,13 @@ static void write_mbc(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+                             break;
+                         case 0x18:
+                             if (gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                                GB_rtc_set_time(gb, time(NULL));
++                                GB_rtc_set_time(gb, GB_clock_now());
+                             }
+                             gb->tpp1_mr4 &= ~0x4;
+                             break;
+                         case 0x19:
+                             if (!(gb->tpp1_mr4 & 0x4) && gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                                gb->last_rtc_second = time(NULL);
++                                gb->last_rtc_second = GB_clock_now();
+                             }
+                             gb->tpp1_mr4 |= 0x4;
+                             break;
+@@ -1284,7 +1284,7 @@ static void write_mbc_ram(GB_gameboy_t *gb, uint16_t addr, uint8_t value)
+     if (gb->cartridge_type->has_rtc && gb->mbc3.rtc_mapped) {
+         if (gb->mbc_ram_bank <= 4) {
+             if (gb->mbc_ram_bank == 4 && ((gb->rtc_real.high ^ value) & 0x40) && gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                uint64_t current_time = time(NULL);
++                uint64_t current_time = GB_clock_now();
+                 GB_rtc_set_time(gb, current_time);
+                 gb->last_rtc_second = current_time;
+             }
+diff --git a/Core/save_state.c b/Core/save_state.c
+index 04edb22..94b3347 100644
+--- a/Core/save_state.c
++++ b/Core/save_state.c
+@@ -1167,7 +1167,7 @@ static int load_bess_save(GB_gameboy_t *gb, virtual_file_t *file, bool is_samebo
+                 save.rtc_latched.days = bess_rtc.latched.days;
+                 save.rtc_latched.high = bess_rtc.latched.high;
+                 if (gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                    save.last_rtc_second = MIN(LE64(bess_rtc.last_rtc_second), time(NULL));
++                    save.last_rtc_second = MIN(LE64(bess_rtc.last_rtc_second), GB_clock_now());
+                 }
+                 
+                 break;
+@@ -1178,7 +1178,7 @@ static int load_bess_save(GB_gameboy_t *gb, virtual_file_t *file, bool is_samebo
+                 if (file->read(file, &bess_huc3.header + 1, LE32(block.size)) != LE32(block.size)) goto error;
+                 if (gb->cartridge_type->mbc_type != GB_HUC3) break;
+                 if (gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                    save.last_rtc_second = MIN(LE64(bess_huc3.data.last_rtc_second), time(NULL));
++                    save.last_rtc_second = MIN(LE64(bess_huc3.data.last_rtc_second), GB_clock_now());
+                 }
+                 save.huc3.minutes = LE16(bess_huc3.data.minutes);
+                 save.huc3.days = LE16(bess_huc3.data.days);
+@@ -1193,7 +1193,7 @@ static int load_bess_save(GB_gameboy_t *gb, virtual_file_t *file, bool is_samebo
+                 if (file->read(file, &bess_tpp1.header + 1, LE32(block.size)) != LE32(block.size)) goto error;
+                 if (gb->cartridge_type->mbc_type != GB_TPP1) break;
+                 if (gb->rtc_mode == GB_RTC_MODE_SYNC_TO_HOST) {
+-                    save.last_rtc_second = MIN(LE64(bess_tpp1.last_rtc_second), time(NULL));
++                    save.last_rtc_second = MIN(LE64(bess_tpp1.last_rtc_second), GB_clock_now());
+                 }
+                 unrolled for (unsigned i = 4; i--;) {
+                     save.rtc_real.data[i ^ 3] = bess_tpp1.real_rtc_data[i];
+diff --git a/Core/timing.c b/Core/timing.c
+index 752311c..5170628 100644
+--- a/Core/timing.c
++++ b/Core/timing.c
+@@ -327,7 +327,7 @@ void GB_set_rtc_mode(GB_gameboy_t *gb, GB_rtc_mode_t mode)
+     if (gb->rtc_mode != mode) {
+         gb->rtc_mode = mode;
+         gb->rtc_cycles = 0;
+-        gb->last_rtc_second = time(NULL);
++        gb->last_rtc_second = GB_clock_now();
+     }
+ }
+ 
+@@ -342,6 +342,27 @@ void GB_set_rtc_multiplier(GB_gameboy_t *gb, double multiplier)
+     gb->rtc_second_length = GB_get_unmultiplied_clock_rate(gb) * 2 * multiplier;
+ }
+ 
++/* souldew: the clock is ahead of `current_time` (the game clock was set back, or a save from a later setting): its
++   registers go back by the difference (an MBC3 clock – Gold, Silver, Crystal; others only stop waiting for it). */
++void GB_souldew_rtc_rewind(GB_gameboy_t *gb, uint64_t current_time)
++{
++    if (gb->last_rtc_second <= current_time) return;
++    uint64_t back = gb->last_rtc_second - current_time;
++    gb->last_rtc_second = current_time;
++    if (gb->cartridge_type->mbc_type == GB_HUC3 || gb->cartridge_type->mbc_type == GB_TPP1) return;
++    uint64_t days = gb->rtc_real.days | ((gb->rtc_real.high & 1) << 8);
++    uint64_t t = ((days * 24 + gb->rtc_real.hours % 24) * 60 + gb->rtc_real.minutes % 60) * 60 + gb->rtc_real.seconds % 60;
++    t = back >= t ? 0 : t - back;
++    gb->rtc_real.seconds = t % 60;
++    t /= 60;
++    gb->rtc_real.minutes = t % 60;
++    t /= 60;
++    gb->rtc_real.hours = t % 24;
++    t /= 24;
++    gb->rtc_real.days = t & 0xFF;
++    gb->rtc_real.high = (gb->rtc_real.high & ~1) | ((t >> 8) & 1);
++}
++
+ void GB_rtc_set_time(GB_gameboy_t *gb, uint64_t current_time)
+ {
+     if (gb->cartridge_type->mbc_type == GB_HUC3) {
+@@ -429,7 +450,8 @@ static void rtc_run(GB_gameboy_t *gb, uint8_t cycles)
+             // Sync in a 1/32s resolution
+             if (gb->rtc_cycles < GB_get_unmultiplied_clock_rate(gb) / 16) return;
+             gb->rtc_cycles -= GB_get_unmultiplied_clock_rate(gb) / 16;
+-            current_time = time(NULL);
++            current_time = GB_clock_now();
++            if (gb->last_rtc_second > (uint64_t)current_time + 2) GB_souldew_rtc_rewind(gb, current_time); // (souldew)
+             break;
+         case GB_RTC_MODE_ACCURATE:
+             if (gb->cartridge_type->mbc_type != GB_HUC3 && (gb->rtc_real.high & 0x40)) {
+diff --git a/Core/timing.h b/Core/timing.h
+index b89bf16..ccdf771 100644
+--- a/Core/timing.h
++++ b/Core/timing.h
+@@ -21,6 +21,7 @@ internal void GB_timing_sync(GB_gameboy_t *gb);
+ internal void GB_set_internal_div_counter(GB_gameboy_t *gb, uint16_t value);
+ internal void GB_serial_master_edge(GB_gameboy_t *gb);
+ internal void GB_rtc_set_time(GB_gameboy_t *gb, uint64_t time);
++internal void GB_souldew_rtc_rewind(GB_gameboy_t *gb, uint64_t time);
+ 
+ #define GB_SLEEP(gb, unit, state, cycles) do {\
+     (gb)->unit##_cycles -= (cycles) * __state_machine_divisor; \
+diff --git a/libretro/libretro.c b/libretro/libretro.c
+index 2cb699e..809f810 100644
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -823,6 +823,15 @@ static GB_model_t string_to_model(const char *string)
+ static void check_variables()
+ {
+     struct retro_variable var = {0};
++
++    /* souldew: the game clock setting – seconds added to the computer's time for the cartridge clock (Core/gb.h) */
++    var.key = "sameboy_souldew_clock";
++    var.value = NULL;
++    GB_souldew_clock_offset = 0;
++    if (environ_cb(RETRO_ENVIRONMENT_GET_VARIABLE, &var) && var.value) {
++        long long seconds = strtoll(var.value, NULL, 10);
++        if (seconds >= -400LL * 86400 && seconds <= 400LL * 86400) GB_souldew_clock_offset = seconds;
++    }
+     if (emulated_devices == 1) {
+ 
+         var.key = "sameboy_model";

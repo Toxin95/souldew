@@ -2,6 +2,7 @@
 // {draw(fb, t)} and touch only a precomputed pixel list per frame (a few hundred pixels at most).
 import { part, sprite, fitWidth, flipRows, od, noise2, TR, fput } from './core.mjs';
 import { ART } from './sprites.mjs';
+import { readOps, readAnim, KEEP } from './baked.mjs';
 
 const TAU = Math.PI * 2;
 const LIGHT = (() => { const v = [-0.55, -0.72, 0.42]; const l = Math.hypot(...v); return v.map(c => c / l); })();
@@ -246,4 +247,24 @@ part('stamp', (ctx, p) => {
   const x0 = Math.round(typeof p.x === 'function' ? p.x(ctx, sp) : p.x), y0 = Math.round(typeof p.y === 'function' ? p.y(ctx, sp) : p.y);
   for (const [x, y, c] of sp.px) ctx.put(x0 + x, y0 + y, c, p.kind || 'orn');
   ctx.nextOrn();
+});
+
+// ------------------------------------------------------------------ baked: what a code layer drew, evaluated offline (frames/bake.mjs)
+// Plain data per avatar size ('N:O:s' small · 'N:O:l' large), format in baked.mjs: the static pixels replayed in the order
+// the code put them, and the pixels it changed per animation frame. compileFrame draws a baked recipe on its frame grid
+// (core.mjs bakedTime) and tells this layer the frame in ctx.frame.
+export const bakedKey = (N, O, small) => `${N}:${O}:${small ? 's' : 'l'}`;
+part('baked', (ctx, p) => {
+  const { G } = ctx; const key = bakedKey(ctx.N, ctx.O, ctx.small);
+  const b = p.sizes && Object.prototype.hasOwnProperty.call(p.sizes, key) ? p.sizes[key] : null;
+  if (!b) throw new Error(`${ctx.recipe.id}: not baked for ${key}`);
+  if (b.ops) readOps(b.ops, G * G, { put: (i, c, orn) => ctx.put(i % G, (i / G) | 0, c, orn ? 'orn' : 'band'), erase: i => ctx.erase(i % G, (i / G) | 0), next: () => ctx.nextOrn() });
+  if (!b.anim) return undefined;
+  const bake = ctx.recipe.baked; if (!bake) throw new Error(`${ctx.recipe.id}: an animated baked layer without the recipe's frame grid`);
+  const a = readAnim(b.px, b.anim, bake.frames, G * G, !!bake.still);
+  const px = a.px;
+  return { draw(fb) {
+    const fr = a.frame(ctx.frame); if (!fr) return;
+    for (let k = 0; k < px.length; k++) { const c = fr[k]; if (c !== KEEP) fb[px[k]] = c; }
+  } };
 });

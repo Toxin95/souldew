@@ -13,7 +13,7 @@ import { PassThrough } from 'node:stream';
 
 const DATA = mkdtempSync(join(tmpdir(), 'sls-native-'));
 process.env.SLS_DATA_DIR = DATA;
-const { NATIVE_CORES, NCMD, nativeTools, hostArgs, checkNativeCommands, NativeSessions, nativeSaveDir, nativeDirs, gbModel, nativeCoreId } = await import('../server/lib/native.mjs');
+const { NATIVE_CORES, NCMD, nativeTools, hostArgs, engineArgs, checkNativeCommands, NativeSessions, nativeSaveDir, nativeDirs, gbModel, nativeCoreId, dsMac, DS_MAC_FILE, DS_MAC_RE, clockOptions, clockText } = await import('../server/lib/native.mjs');
 const { command, splitMessages } = await import('../server/lib/ctr.mjs');
 test.after(() => rmSync(DATA, { recursive: true, force: true }));
 
@@ -38,6 +38,27 @@ test('the tools: the host and whichever cores are there', () => {
   assert.equal(nativeTools({ dirs: ['/t/a'], exists: (p) => p.endsWith(EXE) }).ok, false);
 });
 
+test('the DS games start with this computer\'s own wireless address, not melonDS\'s default (ticket #76)', () => {
+  // made once per installation, kept: two players' running games never share one (they couldn't see each other)
+  assert.equal(DS_MAC_FILE.startsWith(DATA), true);
+  const mac = dsMac();
+  assert.match(mac, DS_MAC_RE);
+  assert.notEqual(mac, '00:09:BF:11:22:33');
+  assert.equal(dsMac(), mac);
+  assert.equal(readFileSync(DS_MAC_FILE, 'utf8').trim(), mac);
+  const file = join(DATA, 'mac-test.txt');
+  assert.equal(dsMac({ file, random: () => Buffer.from([0x0a, 0xb0, 0x0c, 0xff]) }), '00:53:0A:B0:0C:FF');
+  writeFileSync(file, 'not an address\n'); // (a damaged file: a new one)
+  assert.equal(dsMac({ file, random: () => Buffer.from([1, 2, 3, 4]) }), '00:53:01:02:03:04');
+  // the fast player's melonDS DS and the souldew engine get it; other systems don't
+  const opts = (a) => Object.fromEntries(a.filter((x, i, l) => l[i - 1] === '--option').map((v) => v.split('=')));
+  assert.equal(opts(hostArgs({ system: 'nds', core: 'c', rom: 'r.nds', saveDir: 's', systemDir: 'y', mac })).melonds_mac_address_mode, mac);
+  assert.equal(opts(hostArgs({ system: 'gba', core: 'c', rom: 'r', saveDir: 's', systemDir: 'y', mac })).melonds_mac_address_mode, undefined);
+  const e = engineArgs({ system: 'nds', rom: 'r.nds', mac });
+  assert.equal(e[e.indexOf('--mac') + 1], mac);
+  assert.ok(!engineArgs({ system: 'gba', rom: 'r', mac }).includes('--mac'));
+});
+
 test('the host\'s arguments: the core, the RAM the live reader needs, souldew\'s core options', () => {
   const a = hostArgs({ system: 'nds', core: '/c/melon', rom: '/r/p.nds', saveDir: '/s', systemDir: '/y', sram: '/s/boot.sav' });
   const pairs = [];
@@ -48,6 +69,10 @@ test('the host\'s arguments: the core, the RAM the live reader needs, souldew\'s
   assert.equal(opts.melonds_jit_enable, 'enabled');
   assert.equal(opts.melonds_network_mode, 'disabled'); // never online through the core
   assert.equal(opts.melonds_console_mode, 'ds');
+  // the DS clock follows the computer's all the time – not only at boot: a state ("where you left off") carries the
+  // clock, and resuming put it back to when the state was taken (White 2 at 8 PM in the morning). melonDS DS v1.4.0
+  // names that mode 'sync' (config/constants.hpp values::SYNC, StartTimeMode::Sync: RTC set to local time every frame)
+  assert.equal(opts.melonds_start_time_mode, 'sync');
   // GBA: EWRAM and IWRAM, as player.html maps them
   assert.deepEqual(hostArgs({ system: 'gba', core: 'c', rom: 'r', saveDir: 's', systemDir: 'y' }).filter((x, i, l) => l[i - 1] === '--ram'), ['0x2000000:0x40000', '0x3000000:0x8000']);
   assert.ok(!hostArgs({ system: 'gb', core: 'c', rom: 'r', saveDir: 's', systemDir: 'y' }).includes('--sram')); // no save: none given
@@ -67,6 +92,62 @@ test('the host\'s arguments: the core, the RAM the live reader needs, souldew\'s
   assert.equal(nativeCoreId('gb', 'dmg'), 'sameboy-dmg-native');
   assert.equal(nativeCoreId('gb', 'cgb'), 'sameboy-native');
   assert.equal(nativeCoreId('gba', null), 'mgba-native');
+});
+
+test('the game clock: each core gets "computer time + offset" as its own options – nothing at all at 0', () => {
+  const opts = (a) => Object.fromEntries(a.filter((x, i, l) => l[i - 1] === '--option').map((v) => v.split('=')));
+  const args = (system, clock) => opts(hostArgs({ system, core: 'c', rom: 'r', saveDir: 's', systemDir: 'y', clock }));
+  // DS: melonDS DS keeps its synchronized clock (the 3.0.2 "where you left off" fix) – with its Relative offset on top
+  // (souldew's patch: native/melonds-ds-patch/souldew-clock.patch)
+  const ds = args('nds', 2 * 1440 + 5 * 60);
+  assert.equal(ds.melonds_start_time_mode, 'sync');
+  assert.equal(ds.melonds_start_time_relative_day_offset, '2');
+  assert.equal(ds.melonds_start_time_relative_hour_offset, '5');
+  assert.equal(ds.melonds_start_time_relative_minute_offset, '0');
+  // back: every part with the sign (-1 day -3 h, never -1 day +21 h)
+  assert.deepEqual(clockOptions('nds', -(1440 + 180)), { melonds_start_time_relative_day_offset: '-1', melonds_start_time_relative_hour_offset: '-3', melonds_start_time_relative_minute_offset: '0' });
+  // GBA / Game Boy: seconds, for souldew's mGBA and SameBoy options (native/mgba-libretro-patch, native/sameboy-patch)
+  assert.equal(args('gba', 90).mgba_souldew_clock, '5400');
+  assert.equal(args('gb', -60).sameboy_souldew_clock, '-3600');
+  assert.equal(args('gbc', 1440).sameboy_souldew_clock, '86400');
+  // the computer's time: exactly the options from before (a core without the patch never sees anything new)
+  for (const sys of ['nds', 'gba', 'gb']) {
+    const before = args(sys, 0);
+    assert.ok(!Object.keys(before).some((k) => /souldew_clock|relative/.test(k)), sys);
+    assert.deepEqual(args(sys, 'nonsense'), before);
+    assert.deepEqual(args(sys, 10 ** 9), before, 'past the limits: the computer\'s time');
+  }
+  // the souldew engine: --clock in seconds, only when it is moved (an engine from before has no --clock)
+  const e = engineArgs({ system: 'nds', rom: 'r.nds', clock: -90 });
+  assert.equal(e[e.indexOf('--clock') + 1], '-5400');
+  assert.ok(!engineArgs({ system: 'gba', rom: 'r', clock: 0 }).includes('--clock'));
+  assert.ok(!engineArgs({ system: 'gb', rom: 'r' }).includes('--clock'));
+  assert.equal(clockText(2 * 1440 + 180), '+2 days 3 h');
+  assert.equal(clockText(-60), '-1 h');
+});
+
+test('a session started with the game clock: the host gets it, the session keeps it and logs it', () => {
+  const calls = [];
+  const fake = (exe, args) => {
+    const child = new EventEmitter();
+    child.stdin = new PassThrough();
+    child.stdout = new PassThrough();
+    child.stderr = new PassThrough();
+    child.kill = () => child.emit('exit', null, 'SIGKILL');
+    calls.push({ exe, args, child });
+    return child;
+  };
+  const s = new NativeSessions({ spawn: fake });
+  s.startNative({ rom: '/r/w2.nds', key: 'k-clock', system: 'nds', tools: { host: '/t/retrohost', cores: { nds: '/t/melon' } }, clock: 1440 });
+  assert.ok(calls[0].args.includes('melonds_start_time_relative_day_offset=1'));
+  assert.equal(s.current.clock, 1440);
+  assert.ok(s.status().stderr.includes('game clock: computer time +1 day'), s.status().stderr);
+  s.startNative({ rom: '/r/em.gba', key: 'k-clock2', system: 'gba', tools: { cores: {} }, engine: '/t/linkhost', clock: -120 });
+  assert.equal(calls[1].args[calls[1].args.indexOf('--clock') + 1], '-7200');
+  s.startNative({ rom: '/r/em.gba', key: 'k-clock3', system: 'gba', tools: { host: '/t/retrohost', cores: { gba: '/t/mgba' } } });
+  assert.equal(s.current.clock, 0);
+  assert.ok(!calls[2].args.some((a) => /souldew_clock/.test(a)));
+  s.stop();
 });
 
 test('the commands a page may send: known types, sane sizes, nothing left over', () => {
@@ -183,12 +264,12 @@ function testRom() {
 }
 
 /** The host on the test ROM, spoken to like the page does. */
-function startHost(dir, { sram, romBytes, state } = {}) {
+function startHost(dir, { sram, romBytes, state, clock = 0 } = {}) {
   const rom = join(dir, 'test.gb');
   writeFileSync(rom, romBytes || testRom());
-  const args = hostArgs({ system: 'gb', core: join(toolsDir, `sameboy_libretro.${EXT}`), rom, saveDir: dir, systemDir: dir, sram, state });
+  const args = hostArgs({ system: 'gb', core: join(toolsDir, `sameboy_libretro.${EXT}`), rom, saveDir: dir, systemDir: dir, sram, state, clock });
   const p = spawn(join(toolsDir, EXE), args, { stdio: ['pipe', 'pipe', 'pipe'] });
-  const h = { p, events: [], ram: new Map(), states: [], srams: [], logs: [], video: 0, waiters: [], exit: new Promise((res) => p.on('exit', (code) => res(code))) };
+  const h = { p, events: [], ram: new Map(), states: [], srams: [], logs: [], video: 0, waiters: [], exit: new Promise((res) => p.on('close', (code) => res(code))) };
   let buf = Buffer.alloc(0);
   p.stderr.on('data', () => {});
   p.stdout.on('data', (c) => {
@@ -415,4 +496,114 @@ test('the real host: a clock cartridge\'s save carries the clock (the 48-byte fo
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+/** The clock registers of a clock cartridge's save (souldew's footer): seconds from day 0, 00:00:00. */
+const clockOf = (save, n = 8192) => ((save.readUInt32LE(n + 12) | (save.readUInt32LE(n + 16) & 1) << 8) * 86400) + save.readUInt32LE(n + 8) * 3600 + save.readUInt32LE(n + 4) * 60 + save.readUInt32LE(n);
+const SAMEBOY_CLOCK = !!toolsDir && readFileSync(join(toolsDir, `sameboy_libretro.${EXT}`)).includes('sameboy_souldew_clock');
+
+/**
+ * The clock cartridge, and it also writes 0x5A to 0xA001 once at the start. The host hands out a battery save only when
+ * the save memory changed (native/common/cadence.c sram_due – the clock footer alone never makes one: the clock moves
+ * every second, the game's own save doesn't), and the test ROM's counter at 0xA000 can end on the very byte the save
+ * started with. A save handed in with 0xA001 cleared always differs once the game ran – every run hands one out.
+ */
+function markedClockRom() {
+  const r = clockRom();
+  // ld a,0x0A; ld (0x0000),a; ld a,0x5A; ld (0xA001),a; ld hl,0xC000; loop: inc (hl); ld a,(hl); ld (0xA000),a; jr loop
+  r.set([0x3e, 0x0a, 0xea, 0x00, 0x00, 0x3e, 0x5a, 0xea, 0x01, 0xa0, 0x21, 0x00, 0xc0, 0x34, 0x7e, 0xea, 0x00, 0xa0, 0x18, 0xf9], 0x150);
+  return r;
+}
+const unmarked = (save) => {
+  const b = Buffer.from(save);
+  b[1] = 0;
+  return b;
+};
+
+test('the real host: the game clock moves a clock cartridge forward, back again, and a save state comes up at "now + offset"', { skip: (!toolsDir && 'native part not built (npm run native)') || (!SAMEBOY_CLOCK && 'SameBoy without souldew\'s clock patch (npm run native)') }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'sls-native-gameclock-'));
+  const run = async (opts) => {
+    const h = startHost(dir, { romBytes: markedClockRom(), ...opts });
+    hosts.push(h.p);
+    await h.until(() => h.events.some((e) => e.event === 'loaded'));
+    h.send(NCMD.STEP, u32(BOOT_FRAMES));
+    await h.until(() => h.events.some((e) => e.event === 'stepped'));
+    if (opts.takeState) {
+      h.send(NCMD.SAVE);
+      await h.until(() => h.states.length === 1);
+    }
+    h.send(NCMD.QUIT);
+    assert.equal(await h.exit, 0);
+    return h;
+  };
+  try {
+    // a save whose clock read 3 days 04:05:06 when it was saved 10 minutes ago
+    const save = Buffer.alloc(8192 + 48);
+    [6, 5, 4, 3, 0].forEach((v, i) => { save.writeUInt32LE(v, 8192 + i * 4); save.writeUInt32LE(v, 8192 + 20 + i * 4); });
+    save.writeBigUInt64LE(BigInt(Math.floor(Date.now() / 1000) - 600), 8192 + 40);
+    const file = join(dir, 'clock.srm');
+    writeFileSync(file, save);
+    const was = clockOf(save);
+    // a day and two hours ahead: the clock runs on as a cartridge's does – plus the offset
+    let out = (await run({ sram: file, clock: 1440 + 120 })).srams.at(-1);
+    const ahead = clockOf(out) - was;
+    assert.ok(ahead >= 26 * 3600 + 590 && ahead <= 26 * 3600 + 720, `26 h 10 min later, got ${ahead} s`);
+    // the footer keeps the game's time (the computer's + the offset): the next start counts on from there
+    assert.ok(Math.abs(Number(out.readBigUInt64LE(8192 + 40)) - (Date.now() / 1000 + 26 * 3600)) < 120);
+    assert.equal(out[1], 0x5a, 'the game ran and wrote its save');
+    // back to the computer's time: that save's clock is ahead – turned back by the difference (not standing still for
+    // 26 hours, and not reset – the game would ask for the time)
+    writeFileSync(file, unmarked(out));
+    const backH = await run({ sram: file, clock: 0, takeState: true });
+    out = backH.srams.at(-1);
+    const back = clockOf(out) - was;
+    assert.ok(back >= 590 && back <= 720, `10 minutes on from the old save, got ${back} s`);
+    assert.equal(out.readUInt32LE(8192 + 16) & 0x80, 0, 'no "the clock was reset" flag');
+    // "where you left off": the state from the computer's time, resumed with the clock 2 days ahead – the clock comes up
+    // at now + 2 days, not at the state's time
+    const st = join(dir, 'resume.state');
+    writeFileSync(st, backH.states[0]);
+    out = (await run({ sram: file, state: st, clock: 2 * 1440 })).srams.at(-1);
+    const resumed = clockOf(out) - was;
+    assert.ok(resumed >= 48 * 3600 + 590 && resumed <= 48 * 3600 + 720, `2 days on, got ${resumed} s`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fast player (#84): diagnostics say why it was never tried – switched off, its program or a core missing', async () => {
+  const { fastPlayerNotes } = await import('../web/lib/diag.mjs');
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const all = { gb: true, gba: true, nds: true };
+  assert.deepEqual(fastPlayerNotes(null), []);
+  assert.deepEqual(fastPlayerNotes({ setting: true, ok: true, cores: all, engine: true }), []);
+  assert.match(fastPlayerNotes({ setting: false, ok: true, cores: all, engine: true })[0], /switched off.*Fast player for DS, GBA and Game Boy/);
+  const host = fastPlayerNotes({ setting: true, ok: false, missing: 'host', cores: { gb: false, gba: false, nds: false }, engine: true });
+  assert.equal(host.length, 1);
+  assert.match(host[0], /program is missing.*link sessions are fast.*antivirus/);
+  assert.match(fastPlayerNotes({ setting: true, ok: true, cores: { ...all, nds: false }, engine: true })[0], /emulator for nds is missing/);
+  // the server gives yes/no only (no paths), the file's notes take it up front
+  const app = read('server/app.mjs');
+  assert.match(app, /native: \{ tools: nativeDiagTools\(\), \.\.\.native\.diagnostics\(\) \}/);
+  assert.match(app, /setting: cfg\.nativeCore !== false/);
+  assert.match(read('web/lib/ui.mjs'), /notes\.push\(\.\.\.fastPlayerNotes\(players\?\.native\?\.tools\)\)/);
+});
+
+test('fast player (#84): on by default where it is installed; a start that fails is said once and kept for diagnostics', () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const play = read('web/views/play.mjs');
+  // on unless the player switched it off – for everyone whose install has the part (the server keeps that default too)
+  assert.match(play, /status\?\.config\?\.nativeCore !== false && !!status\?\.native\?\.cores\?\.\[target\.system\]/);
+  assert.match(read('server/app.mjs'), /if \('nativeCore' in allowed\) allowed\.nativeCore = allowed\.nativeCore !== false;/);
+  // the fallback to the browser player: the reason (with the game) into diagnostics, and one calm toast – fast-forward
+  // is slower now, the next start tries again; "Save diagnostics" right there
+  const fb = play.slice(play.indexOf("if (e.data?.type === 'emu-native-failed')"));
+  assert.match(fb, /diag\('perf', \{ type: 'nativeFallback', system: target\.system, game: target\.gameId \|\| target\.code \|\| null, message: why \}\);\n\s+setNativeOn\(false\);\n\s+toast\(\{ kind: 'warn', title: t\('play\.nativeFellBack'/);
+  assert.match(fb, /action: \{ label: t\('play\.diag', 'Save diagnostics'\), run: \(\) => saveDiagnostics\(\) \}/);
+  // the diagnostics file names it up front (its notes), not only deep in the logs
+  const ui = read('web/lib/ui.mjs');
+  assert.match(ui, /diagEntries\('perf'\)\.filter\(\(x\) => x\.type === 'nativeFallback'\)/);
+  assert.match(read('web/lib/diag.mjs'), /export function diagEntries\(kind\)/);
+  // a start that throws (the request itself failed) falls back too, instead of leaving the player black
+  assert.match(read('web/lib/nativeplayer.mjs'), /\nstart\(\)\.catch\(\(e\) => fail\(/);
 });

@@ -1,6 +1,23 @@
 // A run's rule defaults – SoulLink and solo Nuzlocke – shared by the app (web/lib/run.mjs) and the open stream API
 // (shared/streamapi.mjs), which shows a run's rules with the defaults filled in.
 
+/**
+ * The challenge modes' rules (3.1, shared/modes.mjs) and their defaults – every one off: `rouletteRespin` – the
+ * roulette spins again once every player has the next badge; `typeLotteryEach` – a SoulLink's players each draw their
+ * own type (off: one type for all); `bombBlast` – what the bomb's explosion costs: 'run' (the run is over) or 'lives'
+ * (`bombLives` lives – only with the Lives rule on).
+ */
+export const MODE_DEFAULTS = {
+  roulette: false, rouletteRespin: true,
+  typeLottery: false, typeLotteryEach: false,
+  bossDeath: false,
+  tightCaps: false,
+  bomb: false, bombBlast: 'run', bombLives: 3,
+  randomLink: false,
+};
+/** What every mode is fixed to where a run can't have them (Play together). */
+export const MODES_OFF = { roulette: false, typeLottery: false, bossDeath: false, tightCaps: false, bomb: false, randomLink: false };
+
 export const DEFAULT_RULES = {
   typeClause: 'global',
   dupes: 'player',
@@ -11,6 +28,10 @@ export const DEFAULT_RULES = {
   gifts: 'area', // 'area' (a gift is that area's encounter) | 'free' | 'banned' – older docs say giftsCount: true/false
   giftsCount: true,
   levelCaps: true,
+  // the hard level cap (3.0.3, shared/live/hardcap.mjs): with level caps on, a Pokémon at the cap gains no more EXP and
+  // a Rare Candy does nothing – the game itself holds it (the fast player's GBA games, docs/DEVELOPMENT.md › "Hard level
+  // cap"). Off unless the host switches it on; runs from before it have none.
+  hardCap: false,
   failKillsPair: true,
   autoAssign: true,
   autoDeath: true,
@@ -26,6 +47,8 @@ export const DEFAULT_RULES = {
   // lives (shared/lives.mjs): 0 = off, else how many – every death costs one; `livesPool` 'shared' | 'player'
   lives: 0,
   livesPool: 'shared',
+  // the challenge modes (3.1, shared/modes.mjs) – every one off; runs from before them have none
+  ...MODE_DEFAULTS,
   // "Nothing counts before your first Poké Balls" (web/lib/run.mjs beforeBalls): until a player has a Poké Ball in the
   // bag (or caught a Pokémon), their Pokémon don't die, a whiteout doesn't end the run and no encounter is spent – the
   // standard Nuzlocke rules start once you can catch. Off here, so runs from before keep counting from the start; a new
@@ -52,15 +75,18 @@ export const DEFAULT_RULES = {
   // allows it only when the host switched it on; every import goes to the log, and what the save brings along doesn't
   // count (no catches, badges or trophies from it). A solo Nuzlocke asks its player instead.
   saveImports: false,
+  // the game clock (shared/clock.mjs): minutes on top of the computer's time for every player's DS / GBA / GBC game – the
+  // host's call in a SoulLink (everybody plays on the same clock, link sessions too); 0: the computer's time, as before
+  clock: 0,
   // (the Discord webhook is not a rule: it stays on this computer – GET/PUT /api/runs/:id/discord)
 };
 
 /**
  * The cheats a run's rules allow one by one (shared/live/cheats.mjs CHEATS names each cheat's group): Rare Candies, Max
  * Repels, the Master Ball, the other Poké Balls (Poké Ball, Ultra Ball), healing items (Full Restore, Revive, Max
- * Revive), money.
+ * Revive), money, Battle Points (the 3DS games that show them; 3.0.2 – an older app leaves the group out of a list).
  */
-export const CHEAT_GROUPS = ['rareCandy', 'maxRepel', 'masterBall', 'balls', 'healing', 'money'];
+export const CHEAT_GROUPS = ['rareCandy', 'maxRepel', 'masterBall', 'balls', 'healing', 'money', 'bp'];
 
 /**
  * What a run from before 3.0 allowed with its cheats rule – the two cheats there were ("Allow cheats (Rare Candies, Max
@@ -86,6 +112,9 @@ export function cheatSetOf(groups) {
   const g = CHEAT_GROUPS.filter((x) => groups.includes(x));
   return g.length === CHEAT_GROUPS.length ? 'all' : g.join(',');
 }
+
+/** Is the hard level cap on in these rules? Only together with the level caps it holds to. */
+export const hardCapOn = (rules) => !!rules?.levelCaps && rules.hardCap === true;
 
 /** What a new run starts with where it differs from DEFAULT_RULES (which older runs fall back to). */
 export const NEW_RUN_RULES = { startAtBalls: true, cheatSet: 'all' };
@@ -116,9 +145,9 @@ export const NUZLOCKE_RULES = { ...CLASSIC, autoAssign: true, sounds: true };
 // only what the players can do together (TOGETHER_RULE_KEYS); everything a challenge counts is off for good
 // (TOGETHER_FIXED wins over anything stored – a doc value written by hand, or a SoulLink's rules carried over, can never
 // turn on deaths, encounters, caps or a run that fails).
-export const TOGETHER_RULE_KEYS = ['linkTrades', 'linkBattles', 'linkWagers', 'linkWagerCap', 'raids', 'itemGifts', 'cheats', 'cheatSet', 'typeHelp'];
+export const TOGETHER_RULE_KEYS = ['linkTrades', 'linkBattles', 'linkWagers', 'linkWagerCap', 'raids', 'itemGifts', 'cheats', 'cheatSet', 'typeHelp', 'clock'];
 export const TOGETHER_FIXED = {
-  typeClause: 'off', dupes: 'off', missedDupes: false, shinyClause: false, gifts: 'free', giftsCount: false, levelCaps: false,
+  typeClause: 'off', dupes: 'off', missedDupes: false, shinyClause: false, gifts: 'free', giftsCount: false, levelCaps: false, hardCap: false,
   failKillsPair: false, autoAssign: false, autoDeath: false, lives: 0, livesPool: 'shared', startAtBalls: false,
   // a link battle or a raid is just for fun: nothing that goes down there "dies" – nothing ever does in this mode
   linkBattleDeaths: false, raidDeaths: false,
@@ -126,6 +155,8 @@ export const TOGETHER_FIXED = {
   // library, never through the run – no rule for it
   saveImports: false,
   blackout: 'off', deathless: false,
+  // nothing dies and nothing ends the run here: no challenge modes
+  ...MODES_OFF,
 };
 /** A new Play together's host choices: everything together is on (wagers and gifts too), cheats off until the host says. */
 export const togetherDefaults = () => Object.fromEntries(TOGETHER_RULE_KEYS.map((k) => [k, k === 'cheatSet' ? 'all' : DEFAULT_RULES[k]]));

@@ -57,7 +57,8 @@ static struct sseat {
 
 /**
  * The core's clock. In a link session: the session's start time + emulated time – the same on every peer, never the
- * wall clock. Alone: the computer's (the cartridge clock follows it, as with the fast player's SameBoy).
+ * wall clock. Alone: the computer's (the cartridge clock follows it, as with the fast player's SameBoy) – plus the game
+ * clock setting, which SameBoy adds itself (GB_clock_now, native/sameboy-patch).
  */
 time_t sbl_time(time_t *t) {
   if (solo) return time(t);
@@ -185,6 +186,9 @@ static bool s_open(const struct link_open *o) {
   nseats = o->n;
   solo = o->solo;
   epoch_s = solo ? (int64_t)time(NULL) : o->rtc_ms / 1000;
+  // alone: the game clock setting – the cartridge clock runs at the computer's time plus this (SameBoy's GB_clock_now,
+  // native/sameboy-patch); in a link session the session's clock alone, the same on every peer
+  GB_souldew_clock_offset = solo ? o->clock_s : 0;
   session_tick = 0;
   for (int s = 0; s < o->n; s++) {
     const struct link_seat_config *cfg = &o->seats[s];

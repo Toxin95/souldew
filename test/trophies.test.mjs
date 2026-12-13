@@ -374,6 +374,28 @@ test('Honest Work: any cheat spoils it – Max Repels as much as Rare Candies; C
   assert.equal(evalOf([{ ...clean, cheatUses: undefined }]).noCheatWin.ok, true);
 });
 
+test('rules: challenge modes – a win with a mode on; a run Hardcore Roulette or the bomb ended', () => {
+  const plain = T.digestRun(pair('m1'), docOf({ 'run:status': { state: 'won', at: T0 + 9 * H } }), 'p1');
+  const lives = T.digestRun(pair('m2'), docOf({ rules: { lives: true, livesTotal: 10 }, 'run:status': { state: 'won', at: T0 + 9 * H } }), 'p1');
+  assert.deepEqual(plain.rules.modes, []);
+  assert.deepEqual(lives.rules.modes, [], 'lives are older than the challenge modes');
+  let s = evalOf([plain, lives]);
+  assert.equal(s.modeWin.ok, false);
+  const won = T.digestRun(pair('m3'), docOf({ rules: { roulette: true, randomLink: true }, 'run:status': { state: 'won', at: T0 + 8 * H } }), 'p1');
+  assert.deepEqual(won.rules.modes, ['roulette', 'randomLink']);
+  // random link is SoulLink-only: a solo run with it set plays without it
+  assert.deepEqual(T.digestRun(solo('m4'), docOf({ rules: { randomLink: true } }), 'p1').rules.modes, []);
+  const spun = T.digestRun(pair('m5'), docOf({ rules: { roulette: true }, 'run:status': { state: 'failed', reason: 'roulette', at: T0 + 2 * H } }), 'p1');
+  const boom = T.digestRun(pair('m6'), docOf({ rules: { bomb: true }, 'run:status': { state: 'failed', reason: 'bomb', at: T0 + 3 * H } }), 'p1');
+  s = evalOf([plain, won, spun, boom]);
+  assert.equal(s.modeWin.ok, true);
+  assert.equal(s.modeWin.at, T0 + 8 * H);
+  assert.equal(s.rouletteOut.ok, true);
+  assert.equal(s.rouletteOut.at, T0 + 2 * H);
+  assert.equal(s.bombOut.ok, true);
+  assert.equal(evalOf([plain, won]).bombOut.ok, false, 'a bomb run that was won');
+});
+
 test('medals: tiers per category, per regional dex and the champion’s medal', () => {
   const states = T.ACHIEVEMENTS.map((a) => ({ id: a.id, cat: a.cat, hidden: !!a.hidden, ok: a.cat === 'randomizer' || (a.cat === 'fun' && !a.hidden) }));
   const totals = T.dexTotals(Object.fromEntries(Array.from({ length: 151 }, (_, i) => [i + 1, { caught: 1, shiny: 0, seenAt: 0 }])));

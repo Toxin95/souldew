@@ -32,6 +32,7 @@ const { RunDoc } = await import('../web/lib/doc.mjs');
 const R = await import('../web/lib/run.mjs');
 const WH = await import('../web/lib/hostrules.mjs');
 const UI = await import('../web/views/nuzrules.mjs');
+const MV = await import('../web/views/modes.mjs');
 const src = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
 
 mkdirSync(join(DATA, 'Library'), { recursive: true });
@@ -42,10 +43,12 @@ const build = (o = {}) => buildRun({ romId: ROM, randomize: false, config: {}, p
 
 /** The host's own rules – every rule off its default. */
 const MINE = {
-  typeClause: 'party', dupes: 'both', missedDupes: true, failKillsPair: false, shinyClause: false, gifts: 'free', levelCaps: false,
+  typeClause: 'party', dupes: 'both', missedDupes: true, failKillsPair: false, shinyClause: false, gifts: 'free', levelCaps: false, hardCap: false,
   cheats: true, cheatSet: 'balls,money', lives: 3, livesPool: 'player', typeHelp: false, autoAssign: false, autoDeath: false, startAtBalls: false,
   linkTrades: 'off', linkBattles: 'on', linkBattleDeaths: true, linkWagers: 'off', linkWagerCap: 5000, itemGifts: 'off', raids: 'off', raidDeaths: false,
-  saveImports: true,
+  saveImports: true, clock: 1440 + 120,
+  // (3.1's challenge modes: their options set, every mode off – a run that uses one travels as a newer pack, test/modes.test.mjs)
+  roulette: false, rouletteRespin: false, typeLottery: false, typeLotteryEach: true, bossDeath: false, tightCaps: false, bomb: false, bombBlast: 'lives', bombLives: 4, randomLink: false,
 };
 
 function mkDoc(by, runId = 't') {
@@ -55,6 +58,11 @@ function mkDoc(by, runId = 't') {
   return d;
 }
 const settle = () => new Promise((r) => setTimeout(r, 30));
+/** Settle until `cond()` holds (at most ~3 s): the host's signature is checked asynchronously (WebCrypto) and the entry
+ * merged once it is – a busy machine (CI's Windows runners) can take longer than one settle for that. */
+const until = async (cond) => {
+  for (let i = 0; i < 100 && !cond(); i++) await settle();
+};
 
 // ---- every rule, in the wizard and on the board ------------------------------------------------------------------
 
@@ -82,7 +90,8 @@ const slEditors = (value, n, disabled) => (onChange) => [
   UI.SoulLinkRules({ value, onChange, players: n, variant: 'wizard', disabled }),
   UI.SoulLinkRules({ value, onChange, players: n, disabled }),
   UI.TypeHelpRule({ value: value.typeHelp, onChange: (v) => onChange({ typeHelp: v }), locked: disabled }),
-  UI.LivesRule({ value: value.lives, pool: value.livesPool, players: n, onChange, variant: 'wizard', disabled }),
+  // (3.1: the lives rule and the challenge modes – their step in the wizard, their panel on the board)
+  MV.ModeRows({ value, onChange, mode: 'soullink', players: n, disabled, gameId: 'emerald_us' }),
   UI.SoulLinkAuto({ value, onChange, players: n, disabled }),
   UI.LinkRules({ value, onChange, disabled }), // (3.0: trades and battles between the players – the games that link)
   UI.RaidRules({ value, onChange, disabled }), // (3.0: raids – one shared HP pool against a trainer)
@@ -100,11 +109,13 @@ test('every SoulLink rule: the list is the defaults’ (no rule missed), the wiz
   assert.equal(DEFAULT_RULES.startAtBalls, false, 'a run from before keeps counting from the start');
   assert.deepEqual(Object.keys(H.soulLinkRulesFrom(null)), H.SOULLINK_RULE_KEYS);
   for (const n of [2, 3, 4]) {
-    const keys = patchKeys(slEditors({ ...H.soulLinkDefaults(), lives: 3, cheats: true }, n, false));
+    // (the modes' settings show while a mode is on: roulette, type lottery and a bomb that costs lives)
+    const keys = patchKeys(slEditors({ ...H.soulLinkDefaults(), lives: 3, cheats: true, roulette: true, typeLottery: true, bomb: true, bombBlast: 'lives' }, n, false));
     assert.deepEqual([...keys].sort(), [...H.SOULLINK_RULE_KEYS].sort(), `${n} players: a control for every rule`);
     // read-only (a player who isn't the host): nothing is sent, every control is disabled
     assert.equal(patchKeys(slEditors({ ...H.soulLinkDefaults(), lives: 3, cheats: true }, n, true)).size, 0);
-    const controls = elements(slEditors({ ...H.soulLinkDefaults(), lives: 3, cheats: true }, n, true)(() => {})).filter((el) => ['button', 'input'].includes(el.type));
+    // ("How it works" opens a mode's description – reading stays open to everyone)
+    const controls = elements(slEditors({ ...H.soulLinkDefaults(), lives: 3, cheats: true }, n, true)(() => {})).filter((el) => ['button', 'input'].includes(el.type) && !('aria-expanded' in el.props));
     assert.ok(controls.length > 15 && controls.every((el) => el.props.disabled), 'every control is disabled');
   }
 });
@@ -115,7 +126,7 @@ test('the wizard sends every rule the host set (2 and 4 players) – and no long
   assert.match(wizard, /rules: solo \? \{ \.\.\.nzRules, \.\.\.lives, typeHelp, startAtBalls \} : slRules,/);
   for (const part of ['<${SoulLinkRules} variant="wizard" value=${slRules} onChange=${patchSl} players=${count} />',
     '<${TypeHelpRule} value=${slRules.typeHelp} onChange=${(v) => patchSl({ typeHelp: v })} />',
-    '<${LivesRule} variant="wizard" value=${slRules.lives} pool=${slRules.livesPool} players=${count} onChange=${patchSl} />',
+    'value=${solo ? { ...nzRules, ...lives } : slRules} onChange=${solo ? patchSoloModes : patchSl} />',
     '<${SoulLinkAuto} value=${slRules} onChange=${patchSl} players=${count} />',
     '<${BallsRule} value=${slRules.startAtBalls} players=${count} onChange=${(v) => patchSl({ startAtBalls: v })} />']) assert.ok(wizard.includes(part), part);
   assert.ok(!/set together on the board|rulesHintLink|rulesHintGroup/.test(wizard), 'the old hint is gone');
@@ -212,7 +223,7 @@ test('a change that isn’t the host’s is dropped by every app – a partner�
   const signed = signRules(structuredClone(m), { ...MINE, dupes: 'off' }, { after: host.clock });
   host.setAt('rules', signed, signed.rev);
   partner.merge(host.entries);
-  await settle();
+  await until(() => R.rules(partner, m).dupes === 'off');
   assert.equal(R.rules(partner, m).dupes, 'off');
 
   const dropped = async (entry) => {
@@ -269,7 +280,7 @@ test('clocks a day or more apart: the host’s changes still reach everyone, and
   assert.ok(s1.rev > Date.now() + DAY - 60000);
   host.setAt('rules', s1, s1.rev);
   partner.merge(host.entries);
-  await settle();
+  await until(() => R.rules(partner, m).dupes === 'off');
   assert.equal(R.rules(partner, m).dupes, 'off');
   assert.equal(partner.entries.rules.t, s1.rev, 'kept at the signed timestamp');
   assert.ok(partner.clock <= Date.now() + DAY, 'the partner’s own clock is not dragged past a day');
@@ -279,7 +290,7 @@ test('clocks a day or more apart: the host’s changes still reach everyone, and
   const s2 = signRules(structuredClone(m), { ...MINE, cheats: false }, { after: host2.clock, now: Date.now() + 2 * DAY });
   host2.setAt('rules', s2, s2.rev);
   partner2.merge(host2.entries);
-  await settle();
+  await until(() => R.rules(partner2, m).cheats === false);
   assert.equal(R.rules(partner2, m).cheats, false);
   // the host's clock is put right: its next change is still newer than the one signed two days ahead
   const realFetch = globalThis.fetch;
@@ -294,7 +305,7 @@ test('clocks a day or more apart: the host’s changes still reach everyone, and
     globalThis.fetch = realFetch;
   }
   partner2.merge(host2.entries);
-  await settle();
+  await until(() => R.rules(partner2, m).dupes === 'player');
   assert.equal(R.rules(partner2, m).dupes, 'player');
 
   // a far-future entry that isn't the host's: dropped, and the host's clock stays where it was
@@ -308,7 +319,7 @@ test('clocks a day or more apart: the host’s changes still reach everyone, and
   const s3 = signRules(structuredClone(m), { ...MINE, dupes: 'both' }, { after: host.clock });
   host.setAt('rules', s3, s3.rev);
   partner.merge(host.entries);
-  await settle();
+  await until(() => R.rules(partner, m).dupes === 'both');
   assert.equal(R.rules(partner, m).dupes, 'both', 'the host’s next change still wins');
 
   // stored and loaded again (the server’s copy, the browser’s copy): the signed timestamp stays as it is
@@ -338,7 +349,7 @@ test('a signed host entry beats any unsigned rules entry, whatever the timestamp
     partner.guard = WH.hostGuard(partner, m.id);
     partner.outranks = WH.hostOutranks(partner);
     partner.merge({ rules: { v: signed, t: signed.rev, by: 'aaaa-host' } });
-    await settle();
+    await until(() => R.rules(partner, m).dupes === 'player');
     assert.equal(R.rules(partner, m).dupes, 'player', `the host's signed rules (unsigned entry ${ahead} ms ahead)`);
     assert.ok(H.signedFor(partner.entries.rules.v, partner.entries.rules.t));
     // and an unsigned entry can't push them out again – not from the link, not written on this computer
@@ -458,6 +469,7 @@ test('every change of the host goes to the log, in clear words', () => {
   assert.deepEqual(R.feedList(d).map((f) => `${f.type} ${f.slot} ${f.text}`).sort(), [
     'cheat p1 allowed cheats for this run',
     'cheat p1 set the cheats allowed for this run: Poké Balls and Ultra Balls, Money',
+    'rule p1 set the game clock to 1 day 2 h ahead for everyone',
     'rule p1 set the lives to 3 per player',
     'rule p1 set “Dupes clause” to For both for everyone',
     'rule p1 set “Gifts & eggs” to Free extra for everyone',
@@ -496,7 +508,7 @@ test('the board: the host changes the rules, everyone else sees them read-only w
   const board = src('web/views/board.mjs');
   assert.match(board, /const mine = canEditRules\(manifest\);/);
   assert.match(board, /<\$\{HostRulesNote\} host=\$\{hostName\} mine=\$\{mine\} players=\$\{n\} \/>/);
-  for (const part of ['<${SoulLinkRules} value=${r} onChange=${set} players=${n} disabled=${locked} />', 'disabled=${locked}\n',
+  for (const part of ['<${SoulLinkRules} value=${r} onChange=${set} players=${n} disabled=${locked} />', 'value=${r} onChange=${set} disabled=${locked} unknown=',
     '<${SoulLinkAuto} value=${r} onChange=${set} players=${n} solo=${solo} disabled=${locked} />']) assert.ok(board.includes(part), part);
   // the play view's rules drawer is the same tab (a Play together's: its choices – views/playtogether.mjs)
   assert.match(src('web/views/play.mjs'), /RulesTab=\$\{isRun && isTogether\(manifest\) \? ChoicesTab : RulesTab\}/);
@@ -553,7 +565,7 @@ test('a run from before 2.8.2: its creator becomes the host, the rules stay as t
     WH.setupHostRules(partner, imported, { me: 'p2' });
     assert.equal(partner.hostKey, null);
     partner.merge(host.entries);
-    await settle();
+    await until(() => partner.hostKey === m.hostKey);
     assert.equal(partner.hostKey, m.hostKey);
     assert.deepEqual(metaCalls, [[`/api/runs/${built.id}/meta`, { hostKey: m.hostKey, host: 'p1' }]], 'stored in the partner’s run');
     assert.deepEqual(H.unsigned(partner.get('rules')), docRules);
@@ -568,7 +580,7 @@ test('a run from before 2.8.2: its creator becomes the host, the rules stay as t
     partnerSide = false;
     await WH.writeHostRules(host, m, { ...docRules, dupes: 'player' }, 'p1');
     partner.merge(host.entries);
-    await settle();
+    await until(() => R.rules(partner, imported).dupes === 'player');
     assert.equal(R.rules(partner, imported).dupes, 'player');
 
     // a solo Nuzlocke from before: nothing changes

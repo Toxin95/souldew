@@ -42,6 +42,30 @@ local wireless in Diamond/Pearl/Platinum, HeartGold/SoulSilver, Black/White and 
   - **A game whose wireless was on** (standing in the Union Room alone when the link started): melonDS powers the Wi-Fi
     chip on from the state without calling `MP_Begin`, so such a console never received anything. The backend now
     reads the chip's power (POWCNT2 and `W_POWER_US`) after loading a state and counts it as connected.
+- **Wireless addresses (ticket #76, 3.0.2).** A game reads the DS's MAC from the firmware once, when it starts, and
+  keeps it: in the chip's MAC/BSSID registers, in the frames it builds and in its own memory (Black/White put it into
+  every Union Room beacon). The per-seat firmware above only reaches a console that *boots* in the session. A seat
+  that joins from its player's running game (§ seamless) keeps the address the fast player started it with – and up to
+  3.0.1 every fast player had melonDS's default `00:09:BF:11:22:33`. Two running Black/White games linked that way
+  showed each other's chat messages ("¡He entrado en la Sala Unión!") but neither showed the other player's avatar, so
+  nobody could talk (reproduced with White ↔ White from two fast-player states; booted from the same saves in the link
+  host, randomized or not, each sees the other).
+  - Since 3.0.2 every installation has its own address (`server/lib/native.mjs` `dsMac`: `00:53` + 4 random bytes,
+    kept in the native folder), given to melonDS DS as `melonds_mac_address_mode` and to the souldew engine as
+    `--mac`. Two players' running games then differ like two real DSes; the link host leaves a running game's address
+    alone.
+  - A running game started before (or from an old save state) still carries the default. When two seats' states carry
+    the same address (`Wifi.GetMAC`, set once the game set the chip up), the link host starts every seat after the
+    first from its battery save – with its seat's address; every peer decides the same. The host log says so
+    ("its running game has the same wireless address as seat 0 …"), and logs each seat's address at the start. It
+    also sends the event `dsRestarted {seat}`: the link bar tells that seat's player their game went back to their last
+    in-game save (Continue, back to the Union Room, save before linking next time) and the partners to give them a
+    moment (`web/views/linkplay.mjs` `restartedNote`). The decision doesn't depend on the game – Gen 4 (D/P/Pt, HG/SS)
+    takes the same path as Gen 5 – but only Black/White were run that way so far.
+  - Rewriting the address inside a running game was tried and dropped: replacing every copy (main RAM, ARM7 WRAM, the
+    chip's RAM and registers) made Black/White's wireless hang on entering the Union Room (the ARM7 WM's own copy);
+    leaving the WM's copy made the avatars appear but every frame still went out with the old sender address.
+  - A 3.0.1 computer would go on from both states (other consoles): DS links need the cap `dsmac1` (`linkOlder`).
 - **Save states** (`state_size` / `save_state`) only work while every console is at a frame end. A console waiting
   mid-frame for a packet lives on its thread's stack. `state_size` then returns 0, and the host must retry on a later
   frame (or between MP exchanges). Loading a state in the middle of a Union Room session drops the link, because the

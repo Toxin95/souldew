@@ -12,7 +12,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { registerHooks } from 'node:module';
 import { execFileSync } from 'node:child_process';
-import { ownSeat, resolveSeat, pickSeat, loadPicks, partnerBuildRequest, extractTarget } from '../server/lib/linkroms.mjs';
+import { ownSeat, resolveSeat, pickSeat, loadPicks, partnerBuildRequest, extractTarget, seatBaseOf, cleanSeatBase, seatRomFor } from '../server/lib/linkroms.mjs';
 import { cleanIceServers, linkIceServers, resetLinkIce } from '../server/lib/linkice.mjs';
 import { LIVE_RUNS_URL } from '../server/lib/liveruns.mjs';
 import { linkArgs, checkLinkCommands, LCMD, LINK_SYSTEMS } from '../server/lib/native.mjs';
@@ -55,9 +55,15 @@ test('linkroms: my own seat – its SHA-1, and the CRC only for a plain run (the
   const rom = file('a.gba', Buffer.from('emerald'));
   const runFile = (id, name) => join(dir, name);
   const plain = { id: 'r1', outputs: { p1: { rom: 'a.gba' } }, base: { crc: 'abcd1234' }, randomizer: { enabled: false } };
-  assert.deepEqual(ownSeat(plain, 'p1', runFile), { path: rom, sha1: sha1(Buffer.from('emerald')), crc: 'ABCD1234' });
+  assert.deepEqual(ownSeat(plain, 'p1', runFile), { path: rom, sha1: sha1(Buffer.from('emerald')), crc: 'ABCD1234', base: null });
   assert.equal(ownSeat({ ...plain, randomizer: { enabled: true } }, 'p1', runFile).crc, null, 'a randomized game is no library ROM');
-  assert.deepEqual(ownSeat(plain, 'p2', runFile), { path: null, sha1: null, crc: null });
+  assert.deepEqual(ownSeat(plain, 'p2', runFile), { path: null, sha1: null, crc: null, base: null });
+  // a randomized original says what the seat is built from (a partner on the other title rebuilds it from that)
+  const rando = { ...plain, game: { id: 'pokemon-ruby', system: 'gba' }, randomizer: { enabled: true } };
+  assert.deepEqual(ownSeat(rando, 'p1', runFile).base, { game: 'pokemon-ruby', crc: 'ABCD1234' });
+  assert.equal(ownSeat({ ...rando, patch: { sha1: 'x' } }, 'p1', runFile).base, null, 'a patched game: never another edition');
+  // a seat built here from the other title names that one
+  assert.deepEqual(seatBaseOf({ ...rando, outputs: { p2: { rom: 'b.gba', gameId: 'pokemon-sapphire', baseCrc: 'f0f0f0f0' } } }, 'p2'), { game: 'pokemon-sapphire', crc: 'F0F0F0F0' });
 });
 
 test('linkroms: a seat is found by SHA-1 – the build, another build, a pick, the library by CRC (zips unpacked)', () => {
@@ -106,6 +112,33 @@ test('linkroms: "Build Tim\'s game" – the run\'s own base, patch, settings and
   assert.deepEqual(b.expectedOutputs, m.expectedOutputs);
   assert.throws(() => partnerBuildRequest(m, 'p2', { roms: [], patches: lib.patches }), (e) => e.code === 'no-rom');
   assert.throws(() => partnerBuildRequest(m, 'p2', { roms: lib.roms, patches: [] }), (e) => e.code === 'no-patch');
+});
+
+test('linkroms: a partner on the pair\'s other title – their announced base, and their seat built from that release', () => {
+  const rootOf = (id) => ({ 'pokemon-sapphire-de': 'pokemon-sapphire' })[id] || id;
+  const titleOf = (id) => ({ 'pokemon-sapphire': 'Pokémon Sapphire Version' })[id] || null;
+  const m = { id: 'r8', name: 'Run', mode: 'soullink', players: { p1: { name: 'A' }, p2: { name: 'B' } }, base: { crc: 'AAAA0001' }, game: { id: 'pokemon-ruby', hackId: null, system: 'gba' },
+    patch: null, randomizer: { enabled: true, values: { x: 1 }, seeds: { p1: '1', p2: '2' }, sharedSeed: false }, expectedOutputs: { p2: { sha1: 'e'.repeat(40) } } };
+  // only the run's title or the other one of its pair, a CRC32 or none – anything else is the run's own base
+  assert.deepEqual(cleanSeatBase(m, { game: 'pokemon-sapphire', crc: 'bbbb0002' }, rootOf), { game: 'pokemon-sapphire', crc: 'BBBB0002' });
+  assert.deepEqual(cleanSeatBase(m, { game: 'pokemon-sapphire-de', crc: null }, rootOf), { game: 'pokemon-sapphire-de', crc: null });
+  assert.equal(cleanSeatBase(m, { game: 'pokemon-emerald', crc: 'bbbb0002' }, rootOf), null, 'a third version is no pair');
+  assert.equal(cleanSeatBase(m, { game: '../../etc', crc: 'x' }, rootOf), null);
+  assert.equal(cleanSeatBase(m, 'pokemon-sapphire', rootOf), null);
+  assert.equal(cleanSeatBase({ ...m, patch: { sha1: 'p' } }, { game: 'pokemon-sapphire', crc: 'bbbb0002' }, rootOf), null, 'a ROM hack never');
+  assert.equal(cleanSeatBase({ ...m, randomizer: { enabled: false } }, { game: 'pokemon-sapphire', crc: 'bbbb0002' }, rootOf), null, 'a plain run picks by SHA-1');
+  const roms = [{ id: 'ruby', crc: 'AAAA0001', gameId: 'pokemon-ruby' }, { id: 'saph-hack', crc: 'BBBB0002', gameId: 'pokemon-sapphire', customHack: 'X' },
+    { id: 'saph', crc: 'BBBB0002', gameId: 'pokemon-sapphire' }, { id: 'saph-de', crc: 'CCCC0003', gameId: 'pokemon-sapphire-de' }];
+  const base = cleanSeatBase(m, { game: 'pokemon-sapphire', crc: 'BBBB0002' }, rootOf);
+  assert.equal(seatRomFor(m, roms, base, rootOf).id, 'saph', 'exactly that release, never a hack');
+  assert.equal(seatRomFor(m, roms.filter((r) => r.id !== 'saph'), base, rootOf), null, 'another release would be another world');
+  assert.equal(seatRomFor(m, roms, null, rootOf).id, 'ruby');
+  const b = partnerBuildRequest(m, 'p2', { roms, patches: [] }, { seatBase: base, rootOf, titleOf });
+  assert.deepEqual([b.romId, b.gameId, b.gameTitle, b.buildFor, b.seeds, b.values, b.partnerSeat], ['saph', 'pokemon-sapphire', 'Pokémon Sapphire Version', ['p2'], { p1: '1', p2: '2' }, { x: 1 }, true]);
+  assert.throws(() => partnerBuildRequest(m, 'p2', { roms: [roms[0]], patches: [] }, { seatBase: base, rootOf, titleOf }), (e) => e.code === 'no-rom');
+  // the same title: as before (the run's own base)
+  const same = partnerBuildRequest(m, 'p1', { roms, patches: [] }, { seatBase: cleanSeatBase(m, { game: 'pokemon-ruby', crc: 'AAAA0001' }, rootOf), rootOf, titleOf });
+  assert.deepEqual([same.romId, same.gameId, same.gameTitle], ['ruby', 'pokemon-ruby', undefined]);
 });
 
 // ---- server/lib/linkice.mjs ------------------------------------------------------------------------------------------
@@ -294,7 +327,7 @@ function browserGlobals() {
 }
 
 /** Two pages of one run (p1 = Sam, p2 = Tim): their channel, their servers (fetch), what reached the link hosts. */
-async function pair({ missingOnB = false, seamless = false, binary = false, saveStatus = 200, consoles = null, oldB = false, rules = {}, third = null, beforeRestore = undefined, system = 'gba' } = {}) {
+async function pair({ missingOnB = false, bases = null, outdatedOnB = false, seamless = false, binary = false, saveStatus = 200, consoles = null, oldB = false, rules = {}, third = null, beforeRestore = undefined, system = 'gba' } = {}) {
   const g = browserGlobals();
   const { LinkSessions } = await import('../web/lib/linksession.mjs');
   const roms = { p1: 'a'.repeat(40), p2: 'b'.repeat(40), p3: 'c'.repeat(40) };
@@ -310,8 +343,9 @@ async function pair({ missingOnB = false, seamless = false, binary = false, save
       const old = (m) => Object.fromEntries(Object.entries(m).filter(([k]) => !['caps', 'wager', 'format'].includes(k)));
       for (const t of to) {
         if (net.drop && msg.t === 'in') continue;
-        if (oldB && (slot === 'p2' || t === 'p2')) msg = old(msg);
-        net.log.push({ from: slot, to: t, t: msg.t });
+        // (oldB as a list: B's build sends these caps – an older 3.x)
+        if (oldB && (slot === 'p2' || t === 'p2')) msg = Array.isArray(oldB) ? (msg.caps ? { ...msg, caps: oldB } : msg) : old(msg);
+        net.log.push({ from: slot, to: t, t: msg.t, ...(msg.t === 'bye' ? { reason: msg.reason, why: msg.why } : {}) });
         queueMicrotask(() => peers[t]?.({ ...msg, from: slot }));
       }
       return true;
@@ -324,14 +358,15 @@ async function pair({ missingOnB = false, seamless = false, binary = false, save
       return true;
     } } : {}),
   });
-  const server = { p3: { cmds: [], starts: [], restores: [], missing: [] }, p1: { cmds: [], starts: [], restores: [], missing: [] }, p2: { cmds: [], starts: [], restores: [], missing: missingOnB ? [{ slot: 'p1', canBuild: false }] : [] } };
+  const server = { p3: { cmds: [], starts: [], restores: [], missing: [] }, p1: { cmds: [], starts: [], restores: [], missing: [] }, p2: { cmds: [], starts: [], restores: [], builds: [], missing: missingOnB ? [bases ? { slot: 'p1', canBuild: true, base: bases.p1 } : { slot: 'p1', canBuild: false }] : [] } };
   /** Each player's own local server. */
   const fetchFor = (who) => async (url, opts = {}) => {
     const s = server[who];
     const body = opts.body && typeof opts.body === 'string' ? JSON.parse(opts.body) : null;
     const json = (v) => ({ ok: true, status: 200, json: async () => v });
-    if (url.startsWith('/api/link/check')) return json({ tool: true, supported: true, system, slots: { [who]: { rom: true, sha1: roms[who], crc: null } } });
-    if (url === '/api/link/resolve') return json({ seats: {}, missing: s.missing });
+    if (url.startsWith('/api/link/check')) return json({ tool: true, supported: true, system, slots: { [who]: { rom: true, sha1: roms[who], crc: null, ...(bases?.[who] ? { base: bases[who] } : {}) } } });
+    if (url === '/api/link/build') { s.builds.push(body); s.missing = []; return json({ ok: true }); }
+    if (url === '/api/link/resolve') return json({ seats: {}, missing: s.missing, ...(who === 'p2' && outdatedOnB ? { outdated: ['p1'] } : {}) });
     if (url === '/api/link/pick') { s.missing = []; return json({ ok: true }); }
     if (url.startsWith('/api/runs/')) return { ok: saveStatus === 200, status: saveStatus, arrayBuffer: async () => new TextEncoder().encode(`save of ${who}`).buffer };
     if (url === '/api/link/start') { s.starts.push(body); return json({ id: `host-${who}`, local: body.seats.findIndex((x) => x.slot === who), seats: 2 }); }
@@ -384,6 +419,32 @@ test('linksession: invite → join → every game here → saves → go: both li
   assert.ok(sa.seats[1].save && !sa.seats[0].save, 'A gets B\'s save, its own comes from its disk');
   assert.match(sa.seats[1].saveSha1, /^[0-9a-f]{40}$/, 'with its SHA-1 (the server checks it)');
   A.stop(), B.stop();
+});
+
+test('linksession: the run\'s game clock is the session\'s – one clock for every console, the host\'s offset on top of the time', async () => {
+  // a SoulLink whose host set the game clock a day and 2 hours ahead: each player's game alone runs on it, so the link
+  // session's consoles get exactly that clock too (the inviter's value goes to everybody – never each one's own)
+  const { A, B, server, settle } = await pair({ rules: { clock: 1440 + 120 } });
+  const t0 = Date.now();
+  await A.invite('trade', ['p2']);
+  await settle(100);
+  await B.accept();
+  await settle(3500);
+  assert.equal(A.state.phase, 'running', JSON.stringify(A.state.ended));
+  const [sa, sb] = [server.p1.starts[0], server.p2.starts[0]];
+  assert.equal(sa.rtc, sb.rtc, 'one clock for every console');
+  const ahead = sa.rtc - t0;
+  assert.ok(ahead >= 26 * 3600000 && ahead < 26 * 3600000 + 30000, `26 h ahead, got ${ahead} ms`);
+  A.stop(), B.stop();
+  // the computer's time: as before
+  const plain = await pair();
+  const t1 = Date.now();
+  await plain.A.invite('trade', ['p2']);
+  await plain.settle(100);
+  await plain.B.accept();
+  await plain.settle(3500);
+  assert.ok(Math.abs(plain.server.p1.starts[0].rtc - t1) < 30000);
+  plain.A.stop(), plain.B.stop();
 });
 
 test('linksession, seamless: the running games go into the session (every host the same states) and on alone after it', async () => {
@@ -545,6 +606,47 @@ test('linksession: our save that can\'t be read stops the start (a partner would
   A.stop(), B.stop();
 });
 
+test('linksession: a partner on the pair\'s other title – their base travels with the invite, "Build Tim\'s game" builds from it', async () => {
+  const bases = { p1: { game: 'pokemon-ruby', crc: 'AAAA0001' }, p2: { game: 'pokemon-sapphire', crc: 'BBBB0002' } };
+  const { A, B, server, as, settle, net } = await pair({ missingOnB: true, bases });
+  await as('p1', () => A.invite('trade', ['p2']))();
+  await settle(100);
+  assert.deepEqual(B.state.base, { p1: bases.p1 }, 'the inviter\'s base came with the invite');
+  await as('p2', () => B.accept())();
+  await settle(2500);
+  assert.deepEqual(A.state.base, bases, 'and the partner\'s with the accept');
+  assert.equal(B.state.phase, 'need');
+  assert.deepEqual(B.state.missing, [{ slot: 'p1', canBuild: true, base: bases.p1 }]);
+  await as('p2', () => B.buildPartner('p1'))();
+  assert.deepEqual(server.p2.builds, [{ runId: 'run1', slot: 'p1', base: bases.p1 }]);
+  await settle(2500);
+  assert.equal(A.state.phase, 'running');
+  assert.equal(B.state.phase, 'running');
+  assert.ok(net.log.some((m) => m.t === 'invite'));
+  A.stop(), B.stop();
+});
+
+test('linksession: a partner too old to say what its seat is built from, while we play our own world → "needs to update", for both', async () => {
+  const { A, B, server, as, settle, net } = await pair({ outdatedOnB: true });
+  await as('p1', () => A.invite('trade', ['p2']))();
+  await settle(100);
+  await as('p2', () => B.accept())();
+  await settle(1500);
+  assert.equal(B.state.phase, 'ended');
+  assert.equal(B.state.ended.reason, 'linkUpdatePair');
+  assert.equal(B.state.ended.who, 'p1', 'names the player who needs to update');
+  assert.equal(A.state.phase, 'ended', 'the session ends for the partner too');
+  // the older souldew doesn't know "linkUpdatePair": it is told "linkMissing" ("… update it on both computers", a text
+  // every 3.0 build has) – this version reads the real reason and who it is about
+  const bye = net.log.find((m) => m.t === 'bye' && m.from === 'p2');
+  assert.equal(bye.reason, 'linkMissing');
+  assert.equal(bye.why, 'linkUpdatePair');
+  assert.equal(A.state.ended.reason, 'linkUpdatePair');
+  assert.equal(A.state.ended.who, 'p1');
+  assert.equal(server.p1.starts.length + server.p2.starts.length, 0, 'nothing was built or started');
+  A.stop(), B.stop();
+});
+
 test('linksession: the partner\'s game missing → "need" until picked; buttons flow; a gap is asked for and resent; hashes', async () => {
   const { A, B, g, server, as, settle, net } = await pair({ missingOnB: true });
   await as('p1', () => A.invite('battle', ['p2']))();
@@ -653,6 +755,17 @@ test('linksession: a link that stands still is never silent – waiting at one f
   A.stop(), B.stop();
 });
 
+test('linksession, DS: a partner on souldew 3.0.1 (running games with one wireless address – ticket #76) – the link doesn\'t start, both are told to update', async () => {
+  const { A, B, settle } = await pair({ system: 'nds', oldB: ['wager1', 'dsclock1'] });
+  await A.invite('trade', ['p2']);
+  await settle(100);
+  await B.accept();
+  await settle(800);
+  assert.equal(B.state.ended?.reason, 'linkOlder');
+  assert.equal(A.state.ended?.reason, 'linkOlder');
+  A.stop(), B.stop();
+});
+
 test('linksession, DS: a partner on souldew 3.0.0 (no session clock) – the link doesn\'t start, both are told to update', async () => {
   // (oldB: everything to and from B goes without caps, as an older build sends it)
   const { A, B, settle } = await pair({ system: 'nds', oldB: true });
@@ -691,6 +804,34 @@ test('linksession: a console the link host reports stuck ends the link on both w
   const { diagDump } = await import('../web/lib/diag.mjs');
   assert.ok((diagDump().logs.link || []).some((e) => e.type === 'stuck' && e.behind === 720));
   A.stop(), B.stop();
+});
+
+test('linksession: a DS game the link host started again from its save (#76) – its player is told what to do, the partner to wait', async () => {
+  const p = await pair({ system: 'nds' });
+  await p.A.invite('trade', ['p2']);
+  await p.settle(100);
+  await p.B.accept();
+  await p.settle(3500);
+  assert.equal(p.B.state.phase, 'running');
+  // the link host: seat 1's running game had seat 0's wireless address – it starts from its battery save (every computer
+  // computes every seat, so every page hears it)
+  p.g.post({ type: 'emu-link-dsRestarted', seat: 1 });
+  p.g.post({ type: 'emu-link-dsRestarted', seat: 1 }); // (once is enough)
+  p.g.post({ type: 'emu-link-dsRestarted', seat: 7 }); // (no such seat: ignored)
+  await p.settle(50);
+  assert.deepEqual(p.A.state.restarted, ['p2']);
+  assert.deepEqual(p.B.state.restarted, ['p2']);
+  const { restartedNote } = await import('../web/views/linkplay.mjs');
+  assert.match(restartedNote(p.B.state, 'p2'), /Your game started again from your last in-game save/);
+  assert.match(restartedNote(p.B.state, 'p2'), /Choose Continue/);
+  assert.match(restartedNote(p.A.state, 'p1', { p2: { name: 'Tim' } }), /^Tim’s game started again from their last save/);
+  assert.equal(restartedNote({ phase: 'running' }, 'p1'), null);
+  const { diagDump } = await import('../web/lib/diag.mjs');
+  assert.ok((diagDump().logs.link || []).some((e) => e.type === 'dsRestarted' && e.slot === 'p2'));
+  p.B.dismissRestarted();
+  assert.equal(p.B.state.restarted, null);
+  assert.equal(p.B.state.phase, 'running', 'the link goes on');
+  p.A.stop(), p.B.stop();
 });
 
 test('linksession: a page that went away offers to rejoin; the one who stayed sends the session\'s state; it starts from it', async () => {

@@ -15,6 +15,12 @@
 .rs-warn { margin: 0; font-size: 12px; line-height: 1.35; padding: 5px 8px; border-radius: var(--r-s); }
 .rs-warn.near { background: color-mix(in srgb, var(--warn) 11%, transparent); color: var(--warn-ink); }
 .rs-warn.over { background: color-mix(in srgb, var(--cir) 13%, transparent); color: var(--bad-ink); }
+.rs-warn.held { background: color-mix(in srgb, var(--ink-3) 10%, transparent); color: var(--ink-2); }
+/* the hard level cap is on, but this game can't hold it (views/session-info.mjs hardCapWhy) */
+.rs-hard { margin: 0; line-height: 1.35; }
+/* a cap worked out from the unmodified game with the randomizer's level change (shared/caps.mjs) */
+.cap-est { color: var(--warn-ink); font-weight: 600; margin-right: -4px; }
+.rs-est { margin: 0; line-height: 1.35; }
 .rs-types { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 9px; font-size: 12px; }
 .rs-k { color: var(--ink-3); margin-right: 2px; }
 
@@ -119,6 +125,11 @@
 .bt-team-mon .sprite { display: block; line-height: 0; }
 .bt-team-mon .sprite img { width: 30px; height: 30px; margin: -3px -2px -3px -3px; }
 .bt-team-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* (the reader only guesses who is out: a name is a button that marks it – it looks like the row it was) */
+.bt-mark-hint { margin: 0 0 6px; }
+.bt-team .bt-mark { all: unset; box-sizing: border-box; display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 28px; cursor: pointer; border-radius: var(--r-s); }
+.bt-team .bt-mark:hover .bt-team-name { text-decoration: underline; text-underline-offset: 2px; }
+.bt-team .bt-mark:focus-visible { outline: 2px solid var(--p1); outline-offset: 1px; }
 .bt-team li.out .bt-team-name { color: var(--ink); font-weight: 500; }
 .bt-team-tag { flex: none; font-size: 10px; padding: 0 5px; border-radius: 99px; }
 .bt-team-tag.down { background: color-mix(in srgb, var(--cir) 15%, transparent); color: var(--bad-ink); }
@@ -262,6 +273,7 @@
 .solo-cap { display: grid; gap: 2px; }
 .solo-cap b { font-family: var(--font-pixel); font-size: 34px; font-weight: 400; line-height: 1; color: var(--ink); }
 .solo-cap.over b { color: var(--cir); }
+.cap-est-note { color: var(--warn-ink); }
 .solo-facts { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; margin: 0; font-size: 13px; }
 .solo-facts dt { color: var(--ink-3); }
 .solo-facts dd { margin: 0; text-align: right; font-family: var(--font-pixel); }
@@ -419,6 +431,9 @@ label.check input:disabled + span { color: var(--ink-2); }
 .tl-bar .hp { flex: 1; min-width: 0; height: 5px; margin-top: 0; }
 .tl-bar .pp-st { font-size: 9.5px; padding: 1px 4px; }
 .tl-sub { font-size: 10.5px; color: var(--ink-3); }
+/* the hard level cap holds this Pokémon (views/session-info.mjs heldCap): a quiet line, no colour of its own */
+.held-cap { color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gm.held .gm-lv { text-decoration: underline dotted; text-underline-offset: 2px; }
 .team-list.compact .tl-row .sprite img { width: 26px; height: 26px; }
 
 /* Death alert for groups: everybody's fallen mon, underlined in their player colour */

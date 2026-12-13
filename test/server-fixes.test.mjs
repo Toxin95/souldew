@@ -240,7 +240,8 @@ test('config: theme and controller settings are stored only in a valid shape', a
     c = await post({ pads: { map: { a: 'BUTTON_2', toString: 'BUTTON_1', constructor: 'BUTTON_3', FFHOLD: 'BUTTON_4' } } });
     assert.deepEqual(c.pads, { map: { a: 'BUTTON_2' } }, 'only the real buttons and shortcuts');
     const { PAD_MAP_IDS } = await import('../server/app.mjs');
-    assert.deepEqual([...PAD_MAP_IDS].sort(), [...C.BUTTONS.map((b) => b.id), ...C.PAD_HOTKEY_IDS].sort(), 'the server knows every binding');
+    // (the 3DS Circle Pad keys are keyboard only – a controller has its stick)
+    assert.deepEqual([...PAD_MAP_IDS].sort(), [...C.BUTTONS.filter((b) => !b.stick).map((b) => b.id), ...C.PAD_HOTKEY_IDS].sort(), 'the server knows every binding');
     // the controller chosen in Settings › Controller (issue #2) is remembered by the id the browser reports
     const ps5 = 'DualSense Wireless Controller (STANDARD GAMEPAD Vendor: 054c Product: 0ce6)';
     c = await post({ pads: { preset: 'xbox', device: ps5 } });

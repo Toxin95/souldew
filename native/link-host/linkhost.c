@@ -10,9 +10,9 @@
 // SHA-1 – no ROM ever crosses the network), the same battery saves / states and the same start time, and only the
 // buttons travel: same program + same inputs on the same frames = the same games everywhere.
 //
-//   linkhost --solo --rom <game> [--sram <file>] [--state <file>] [--model dmg|cgb] [--ram ADDR:LEN]…
-//   linkhost --rom <seat0> [--rom <seat1> …] [--sram <file>|-]… [--state <file>|-]… [--model dmg|cgb]… [--local k]
-//            [--net --delay D] [--rtc <unix ms>] [--ram ADDR:LEN]… [--load <file>]
+//   linkhost --solo --rom <game> [--sram <file>] [--state <file>] [--model dmg|cgb] [--mac xx:xx:xx:xx:xx:xx] [--clock S] [--ram ADDR:LEN]…
+//   linkhost --rom <seat0> [--rom <seat1> …] [--sram <file>|-]… [--state <file>|-]… [--model dmg|cgb]… [--patch <list>|-]…
+//            [--local k] [--net --delay D] [--rtc <unix ms>] [--ram ADDR:LEN]… [--load <file>]
 //   tests:   [--record <file>] [--script <file>] [--bench FRAMES [--speed X] [--out dir] [--export dir]] [--backend NAME]
 //
 // Messages: native/common/protocol.h. Alone, the engine speaks retrohost's protocol (native/retro-host/retrohost.c):
@@ -52,15 +52,33 @@
 // ---- arguments: the command line, and CMD_LINK / CMD_SOLO's payloads (the same words, NUL-separated) ---------------
 struct start_args {
   int n;                                    // --rom count
-  const char *rom[LINK_MAX_SEATS], *sram[LINK_MAX_SEATS], *state[LINK_MAX_SEATS], *model[LINK_MAX_SEATS];
-  int nsram, nstate, nmodel;
+  const char *rom[LINK_MAX_SEATS], *sram[LINK_MAX_SEATS], *state[LINK_MAX_SEATS], *model[LINK_MAX_SEATS], *patch[LINK_MAX_SEATS];
+  int nsram, nstate, nmodel, npatch;
   int local, delay;
   bool net, solo;
   int64_t rtc_ms;
-  const char *load, *backend, *record, *script, *out, *export_dir;
+  const char *load, *backend, *record, *script, *out, *export_dir, *mac, *clock;
   int bench;
   double bench_speed;
 };
+
+/** --mac: this computer's DS wireless address for its game alone (kept for the process: a game goes on alone again after
+ *  every link session, and RESET boots it with the same address). */
+static void keep_mac(const char *mac) {
+  static char kept[18];
+  if (!mac) return;
+  snprintf(kept, sizeof kept, "%s", mac);
+  seats_mac = kept;
+}
+
+/** --clock: the game clock setting for its game alone – the clocks run at the computer's time plus this many seconds
+ *  (kept for the process, like --mac: the game goes on alone after every link session with the same clock). A link
+ *  session's consoles never use it: their shared clock is --rtc. */
+static void keep_clock(const char *s) {
+  if (!s) return;
+  const long long v = strtoll(s, NULL, 10);
+  seats_clock_s = v >= -400LL * 86400 && v <= 400LL * 86400 ? v : 0;
+}
 
 static bool parse_args(int argc, char **argv, struct start_args *a, struct ram_stream *rs) {
   *a = (struct start_args){.delay = 4};
@@ -74,6 +92,7 @@ static bool parse_args(int argc, char **argv, struct start_args *a, struct ram_s
     else if (!strcmp(k, "--sram") && a->nsram < LINK_MAX_SEATS) a->sram[a->nsram++] = v;
     else if (!strcmp(k, "--state") && a->nstate < LINK_MAX_SEATS) a->state[a->nstate++] = v;
     else if (!strcmp(k, "--model") && a->nmodel < LINK_MAX_SEATS) a->model[a->nmodel++] = v;
+    else if (!strcmp(k, "--patch") && a->npatch < LINK_MAX_SEATS) a->patch[a->npatch++] = v;
     else if (!strcmp(k, "--local")) a->local = atoi(v);
     else if (!strcmp(k, "--delay")) a->delay = atoi(v);
     else if (!strcmp(k, "--rtc")) a->rtc_ms = strtoll(v, NULL, 10);
@@ -86,6 +105,8 @@ static bool parse_args(int argc, char **argv, struct start_args *a, struct ram_s
     else if (!strcmp(k, "--bench")) a->bench = atoi(v);
     else if (!strcmp(k, "--speed")) a->bench_speed = atof(v);
     else if (!strcmp(k, "--ram")) { if (!rs || !ram_add_arg(rs, v)) return false; }
+    else if (!strcmp(k, "--mac")) a->mac = v;
+    else if (!strcmp(k, "--clock")) a->clock = v;
     else return false;
   }
   if (!a->rtc_ms) a->rtc_ms = (int64_t)time(NULL) * 1000;
@@ -114,11 +135,12 @@ static bool games_from(const struct start_args *a, struct seat_game *g) {
       return false;
     }
     if (s < a->nmodel) snprintf(g[s].model, sizeof g[s].model, "%s", !strcmp(a->model[s], "dmg") ? "dmg" : "cgb");
+    if (s < a->npatch && strcmp(a->patch[s], "-")) g[s].patch = (char *)a->patch[s]; // (seats_open copies it)
   }
   return true;
 }
 static void games_free(struct seat_game *g, int n) {
-  for (int s = 0; s < n; s++) free(g[s].save), free(g[s].state), g[s].rom = NULL;
+  for (int s = 0; s < n; s++) free(g[s].save), free(g[s].state), g[s].rom = NULL, g[s].patch = NULL;
 }
 
 // ---- the engine's state ----------------------------------------------------------------------------------------------
@@ -255,9 +277,9 @@ static void link_refused(const char *why) {
  * as every peer forms them, so all consoles are the same everywhere. If that fails the game goes on alone as it was.
  */
 static void go_link(uint8_t *p, uint32_t len) {
-  char *argv[64];
+  char *argv[96]; // (4 seats × rom, sram, state, model, patch, and the session's own words)
   struct start_args a;
-  const int argc = split_words(p, len, argv, 64);
+  const int argc = split_words(p, len, argv, 96);
   if (!parse_args(argc, argv, &a, NULL) || a.n < 2) {
     link_refused("not a link session's arguments");
     return;
@@ -313,6 +335,8 @@ static void go_solo(uint8_t *p, uint32_t len) {
     host_log("solo: bad arguments");
     return;
   }
+  keep_mac(a.mac);
+  keep_clock(a.clock);
   const double t0 = host_now();
   struct seat_game g = {0};
   if (a.n) {
@@ -536,12 +560,14 @@ int main(int argc, char **argv) {
   argv = host_utf8_argv(&argc, argv);
   struct start_args a;
   if (!parse_args(argc - 1, argv + 1, &a, &rs) || a.n < 1 || (a.solo && a.n != 1)) {
-    fprintf(stderr, "usage: linkhost --solo --rom <game> [--sram f] [--state f] [--model dmg|cgb] [--ram a:n]…\n"
-                    "       linkhost --rom <seat0> [--rom <seat1>…] [--sram f|-]… [--state f|-]… [--model dmg|cgb]… [--local k] [--net --delay D] [--rtc ms] [--ram a:n]… [--load state]\n"
+    fprintf(stderr, "usage: linkhost --solo --rom <game> [--sram f] [--state f] [--model dmg|cgb] [--mac xx:xx:xx:xx:xx:xx] [--clock s] [--ram a:n]…\n"
+                    "       linkhost --rom <seat0> [--rom <seat1>…] [--sram f|-]… [--state f|-]… [--model dmg|cgb]… [--patch list|-]… [--local k] [--net --delay D] [--rtc ms] [--ram a:n]… [--load state]\n"
                     "       tests: [--record f] [--script f] [--bench frames [--speed x] [--out dir] [--export dir]] [--backend sameboy|mgba|melonds]\n");
     return 2;
   }
   hostio_init("linkhost", !a.bench);
+  keep_mac(a.mac);
+  keep_clock(a.clock);
   const struct link_backend *backend = seats_backend_for(a.backend, a.n, (char *const *)a.rom);
   if (!backend) host_die(a.solo ? "the engine can't run this game" : "no link backend runs these games");
   struct seat_game g[LINK_MAX_SEATS] = {{0}};

@@ -67,6 +67,12 @@
 //        [--other-rom <the other side's game>]  (a run of two different games: each side needs both files)
 //        [--kind trade|battle] [--speed 4] [--frames 7200] (no --script: nothing pressed for that many frames, from
 //        the saves) [--relay] (TURN only) [--no-turn] [--port 7421|7422] [--slot p2] [--engine] [--gb-look …] [--show]
+//        [--reconnect <frame>[,<frame>…]]  (this side's peer connection is rebuilt there – leave and rejoin the run's
+//        P2P room, as after sleep or a network change; frame 0: before the invite, as a slow start's rejoin does): the
+//        session must go on to the end, in step
+//        [--relink]          (before the invite this side's whole connection to the run is built anew – Disconnect,
+//                            Connect: a new SyncLink and link sessions, as a phone does when it comes back to the front)
+//        [--invite-after <s>] (the host waits that long before it invites – the other side's --relink comes first)
 //   Results: <data>/out/result.json and screenshots. Both sides must use the same recording, the same ROMs (SHA-1) and
 //   the same souldew build (the link host's version is part of the check). docs/MULTIPLAYER.md › "Two computers".
 //
@@ -253,15 +259,48 @@ async function crossMain() {
     await sleep(1500);
     await until('the page', () => ev('!!window.__slLink?.sessions'), 60000);
     // (every hash this computer's link host computes, in order: the other computer prints its own – they must be equal)
-    await ev(`(() => { const L = window.__slLink.sessions; L.__xh = []; const h = L._hash.bind(L); L._hash = (s, f, x) => { if (s === L.me) L.__xh.push([f, x]); return h(s, f, x); }; return true; })()`);
+    const recordHashes = () => ev(`(() => { const L = window.__slLink.sessions; L.__xh = []; const h = L._hash.bind(L); L._hash = (s, f, x) => { if (s === L.me) L.__xh.push([f, x]); return h(s, f, x); }; return true; })()`);
+    await recordHashes();
     const partners = ['p1', 'p2', 'p3', 'p4'].slice(0, seats).filter((s) => s !== slot);
     await until('a peer connection to the other computer', async () => {
       for (const s of partners) if (!(await ev(`window.__slLink.sync.linkDirect(${JSON.stringify(s)})`))) return false;
       return true;
     }, 10 * 60000);
     log('peer connection up');
+    if (flag('relink')) { // the whole connection anew (a new SyncLink + LinkSessions), then wait for the partner again
+      log('relink: Disconnect, Connect');
+      await ev('window.__slLink.__old = true; window.__slLink.connect(); true');
+      await until('the new connection', () => ev('!!window.__slLink && !window.__slLink.__old && !!window.__slLink.sessions'), 60000);
+      await recordHashes();
+      await until('a peer connection again', async () => {
+        for (const s of partners) if (!(await ev(`window.__slLink.sync.linkDirect(${JSON.stringify(s)})`))) return false;
+        return true;
+      }, 5 * 60000);
+      log('peer connection up again');
+      result.relinked = true;
+      await sleep(2000);
+    }
     await shot('01-board');
     const phase = () => ev('window.__slLink.sessions.state.phase');
+    // --reconnect: this side leaves and rejoins the run's P2P room (SyncLink._restartP2P, what sleep / a network change /
+    // the stale check do) – at frame 0 before the invite, else once the session reaches that frame
+    const reconnects = String(opt('reconnect', '')).split(',').filter((x) => x !== '').map(Number).sort((a, b) => a - b);
+    const rebuild = async (why) => {
+      log('reconnect:', why);
+      await ev('window.__slLink.sync._restartP2P("test"); true');
+      result.reconnects = (result.reconnects || 0) + 1;
+      await until('the peer connection back', async () => {
+        for (const s of partners) if (!(await ev(`window.__slLink.sync.linkDirect(${JSON.stringify(s)})`))) return false;
+        return true;
+      }, 5 * 60000);
+      log('peer connection back');
+    };
+    if (reconnects[0] === 0) {
+      reconnects.shift();
+      await rebuild('before the invite');
+      await sleep(2000);
+    }
+    if (host && opt('invite-after')) await sleep(Number(opt('invite-after')) * 1000); // (--invite-after s: the other side relinks first)
     if (host) await ev(`window.__slLink.sessions.invite(${JSON.stringify(kind)}, ${JSON.stringify(partners)}, ${JSON.stringify(opt('wager') ? { wager: Number(opt('wager')) } : {})})`);
     else {
       await until('the host\'s invite', async () => (await phase()) === 'invited', 10 * 60000);
@@ -291,6 +330,7 @@ async function crossMain() {
     await until(`frame ${frames}`, async () => {
       if ((await phase()) === 'ended') return true;
       const f = Number(await emu('e.frames()')) || 0;
+      if (reconnects.length && f >= reconnects[0]) await rebuild(`at frame ${f} (asked for ${reconnects.shift()})`);
       if (f - last >= 3000) log('frame', (last = f), JSON.stringify(JSON.parse(await ev('JSON.stringify(window.__slLink.sessions.stats)'))));
       return f >= frames;
     }, Math.max(10 * 60000, (frames / 60) * 4000));
@@ -313,6 +353,7 @@ async function crossMain() {
     result.checks.noMismatch = !stats.mismatch && ended?.reason !== 'linkDesync';
     result.checks.hashesCompared = (stats.hashes || 0) > 10;
     result.checks.reachedTheEnd = hl.length > 0 && hl.at(-1)[0] >= Math.floor((frames - 1) / 120) * 120 - 240;
+    if (opt('reconnect')) result.checks.reconnected = (result.reconnects || 0) === String(opt('reconnect')).split(',').filter((x) => x !== '').length;
     if (opt('expect')) {
       const e = readFileSync(join(resolve(opt('expect')), `seat${seat}.sav`));
       result.checks.saveAsRecorded = save.subarray(0, e.length).equals(e);

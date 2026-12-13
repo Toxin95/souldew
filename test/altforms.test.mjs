@@ -113,6 +113,45 @@ test('(b) pokeemerald-expansion with generations left out: the forms behind the 
   assert.equal(gen3Forms(expansionRom(), { ...sp, engine: 'vanilla' }, { offset: STATS_AT, stride: STATS_STRIDE }), null, 'a retail engine has none');
 });
 
+test('(b) 3.2.2: Alolan forms named like their species (Run & Bun, Unbound) are told by their types – Galarian ones, Megas, retail unchanged', () => {
+  // the game's type ids → keys (romTypes().keys) and each entry's two types at +6/+7 of its base stats
+  const KEYS = ['normal', 'fighting', 'flying', 'poison', 'ground', 'rock', 'bug', 'ghost', 'steel', '???', 'fire', 'water', 'grass', 'electric', 'psychic', 'ice', 'dragon', 'dark', 'fairy'];
+  const id = (k) => KEYS.indexOf(k);
+  const rom = expansionRom();
+  const types = (i, a, b = a) => rom.set([id(a), id(b)], STATS_AT + i * STATS_STRIDE + 6);
+  types(3, 'grass', 'poison');
+  types(6, 'fire', 'flying');
+  types(37, 'fire');
+  types(382, 'water');
+  types(143, 'normal');
+  types(906, 'grass', 'poison'); // Mega Venusaur
+  types(907, 'fire', 'dragon'); // Mega Charizard X
+  types(908, 'fire', 'flying'); // Mega Charizard Y
+  types(909, 'ice'); // Alolan Vulpix – the stats of Vulpix itself
+  types(910, 'water'); // Primal Kyogre
+  types(911, 'normal'); // a Gigantamax Snorlax
+  const sp = romSpecies(rom, speciesOpts);
+  const forms = gen3Forms(rom, sp, { offset: STATS_AT, stride: STATS_STRIDE, keys: KEYS });
+  assert.deepEqual(forms, { 906: 1, 907: 1, 908: 2, 909: 1, 910: 1 }, 'Alolan Vulpix now form 1 – the Megas and Primal Kyogre as before');
+  // a further Vulpix of other types (a hack's own form, a Galarian-style one) stays Vulpix
+  types(909, 'fire', 'fairy');
+  assert.deepEqual(gen3Forms(rom, sp, { offset: STATS_AT, stride: STATS_STRIDE, keys: KEYS }), { 906: 1, 907: 1, 908: 2, 910: 1 });
+  // an unknown type id: no guess
+  types(909, 'ice');
+  rom[STATS_AT + 909 * STATS_STRIDE + 7] = 40;
+  assert.equal(gen3Forms(rom, sp, { offset: STATS_AT, stride: STATS_STRIDE, keys: KEYS })[909], undefined);
+  // no type keys (an older ROM cache): as before
+  assert.deepEqual(gen3Forms(rom, sp, { offset: STATS_AT, stride: STATS_STRIDE }), { 906: 1, 907: 1, 908: 2, 910: 1 });
+  // the caught Alolan Vulpix is Vulpix in its Alolan form – shown as such, filed as Vulpix
+  rom[STATS_AT + 909 * STATS_STRIDE + 7] = id('ice');
+  sp.forms = gen3Forms(rom, sp, { offset: STATS_AT, stride: STATS_STRIDE, keys: KEYS });
+  const T = new LiveTables({ charsetGen3: cs3 }).withSpecies(sp);
+  const vulpix = parsePk3(plainPk3({ pid: 0x303, species: 909, met: 16 }), T);
+  assert.deepEqual([vulpix.species, vulpix.form, formKind(37, vulpix.form, 3), formTypes(37, vulpix.form, 3)], [37, 1, 'alola', ['ice']]);
+  // a retail engine: nothing
+  assert.equal(gen3Forms(rom, { ...sp, forms: undefined, engine: 'vanilla' }, { offset: STATS_AT, stride: STATS_STRIDE, keys: KEYS }), null);
+});
+
 test('(b) a hack that names the form ("Mega Lucario", "MegaCharizY", "Alolan Vulpix") is that species with the form', () => {
   const names = ['', 'Bulbasaur', 'Mega Lucario', 'MegaCharizY', 'Alolan Vulpix', 'Primal Kyogre', 'Galarian Meowth', 'Megalodon', 'Meganium', 'Yanmega', 'MegaChariz'];
   const r = gen3SpeciesMap(names, [], dexNames, speciesOpts.dexNamesOther);
@@ -238,8 +277,9 @@ test('(a) Alolan forms count as their evolution line for the dupes clause (the c
   const rd = { familyRoot: (id) => (id === 38 ? 37 : id) };
   R.applySnapshot(d, SM, 7, 'p1', { source: 'live', party: [pk6({ pid: 0x11, species: 722, met: 8 })] });
   const alolan = pk6({ pid: 0x44, species: 37, form: 1, met: 20 });
-  assert.deepEqual(R.applySnapshot(d, SM, 7, 'p1', { source: 'live', party: [pk6({ pid: 0x11, species: 722, met: 8 }), alolan] }, { rd }).newCatches, ['m7-20']);
-  const kanto = pk6({ pid: 0x55, species: 38, form: 0, met: 22 });
+  // (20 is a part of Hau'oli City – filed under its first id, 18: run.mjs samePlace)
+  assert.deepEqual(R.applySnapshot(d, SM, 7, 'p1', { source: 'live', party: [pk6({ pid: 0x11, species: 722, met: 8 }), alolan] }, { rd }).newCatches, ['m7-18']);
+  const kanto = pk6({ pid: 0x55, species: 38, form: 0, met: 26 });
   const r = R.applySnapshot(d, SM, 7, 'p1', { source: 'live', party: [pk6({ pid: 0x11, species: 722, met: 8 }), alolan, kanto] }, { rd });
   assert.equal(r.inbox[0]?.reason, 'dupe', 'a Ninetales after an Alolan Vulpix is the same line');
 });

@@ -65,12 +65,13 @@ test('a scan that takes too long gives "unknown" – remembered in memory only, 
   const file = writeRom(dir, 'slow.gba', 1);
   const before = existsSync(join(CACHE_DIR, 'romloc')) ? readdirSync(join(CACHE_DIR, 'romloc')).length : 0;
   const r = await romDataFor({ file }, { sharedDir: SHARED_DIR, cacheDir: CACHE_DIR, timeoutMs: 200 });
-  assert.deepEqual(r, { ...ROMDATA_NONE });
+  // (the delay comes before the worker read the file: not even the header is known)
+  assert.deepEqual(r, { ...ROMDATA_NONE, failed: 'timeout' });
   const after = existsSync(join(CACHE_DIR, 'romloc')) ? readdirSync(join(CACHE_DIR, 'romloc')).length : 0;
   assert.equal(after, before, 'nothing written for a scan that didn\'t finish');
   // the same file again: "unknown" at once (a damaged file isn't scanned on every click)
   const t0 = Date.now();
-  assert.deepEqual(await romDataFor({ file }, { sharedDir: SHARED_DIR, cacheDir: CACHE_DIR }), { ...ROMDATA_NONE });
+  assert.deepEqual(await romDataFor({ file }, { sharedDir: SHARED_DIR, cacheDir: CACHE_DIR }), { ...ROMDATA_NONE, failed: 'timeout' });
   assert.ok(Date.now() - t0 < 300);
   // the file changed: the worker (ended after the timeout) is started anew and gives the real result
   utimesSync(file, new Date(), new Date(Date.now() + 5000));

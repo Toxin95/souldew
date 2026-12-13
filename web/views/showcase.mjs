@@ -17,7 +17,7 @@ import { useTrophies } from '../lib/trophies.mjs';
 import { achText, rarityLabel } from '../lib/trophytexts.mjs';
 import { fromCatalogId } from '../lib/achievementids.mjs';
 import { speciesInText, splitTrusted } from '../lib/trusted.mjs';
-import { shortTitle } from '../lib/friendpresence.mjs';
+import { gameByTitle } from '../lib/friendpresence.mjs';
 import { ACHIEVEMENTS } from '/shared/trophies.mjs';
 import { SHOWCASE_LAYOUTS } from '/shared/social.mjs';
 import { AchIcon } from './trophies.mjs';
@@ -44,7 +44,7 @@ export const layoutLabel = (id) => ({ case: t('sc.layoutCase', 'Display case'), 
 /** The favourite game as the library knows it: its cover, system and cartridge colour (or just the title). */
 export function gameOf(library, title) {
   if (!title) return null;
-  const g = (gameCatalog().games || []).find((x) => !x.variantOf && shortTitle({ gameId: x.id }) === title);
+  const g = gameByTitle(gameCatalog().games, title);
   return { title, cover: g ? coverOf(library, { gameId: g.id }) : null, system: g?.system || null, color: g?.color || null };
 }
 

@@ -29,7 +29,7 @@ function helper() {
 
   async function setup(romSrc, header) {
     const j = (f) => fetch(`/shared/data/${f}`).then((r) => r.json());
-    const [parse, location, romwram, romloc, routes] = await Promise.all([import('/shared/live/parse.mjs'), import('/shared/live/location.mjs'), import('/shared/live/romwram.mjs'), fetch(`/api/rom/locations?src=${encodeURIComponent(romSrc)}`).then((r) => r.json()), import('/shared/routes.mjs')]);
+    const [parse, location, romwram, romloc, routes, selfcheck] = await Promise.all([import('/shared/live/parse.mjs'), import('/shared/live/location.mjs'), import('/shared/live/romwram.mjs'), fetch(`/api/rom/locations?src=${encodeURIComponent(romSrc)}`).then((r) => r.json()), import('/shared/routes.mjs'), import('/shared/live/selfcheck.mjs')]);
     const [charsetGen1, charsetGen2, charsetGen3, gen1Index, gen3Index, gen4, addresses, maps, loc2, loc3, api] = await Promise.all(
       ['charset_gen1.json', 'charset_gen2.json', 'charset_gen3.json', 'gen1_index_to_dex.json', 'gen3_index_to_dex.json', 'gen4.json', 'addresses.json', 'maps.json', 'locations_gen2_crystal.json', 'locations_gen3.json', 'pokeapi.json'].map(j));
     const T0 = new parse.LiveTables({ charsetGen1, charsetGen2, charsetGen3, gen1Index, gen3Index, gen4 });
@@ -39,12 +39,15 @@ function helper() {
     // an expanded GBA engine: the team searched for, the place through SaveBlock1 (as web/views/play.mjs does)
     // (or a decomp hack whose RAM moved: romloc.mjs gen3RamMoved)
     const expanded = found?.gen === 3 && (romloc?.species?.engine === 'expanded' || !!romloc?.data?.maps3?.moved);
-    const entry = wram ? { ...romwram.shiftEntry(found, wram), wram } : expanded ? parse.expandedEntry(found, romloc?.data?.maps3, romloc?.items?.names) : found;
+    // (Game Boy: the entry as the ROM's own data confirms it, as the play view takes it – romwram.mjs gbLiveEntry: a
+    // hack's moved RAM, another language only with what its code confirms)
+    const entry = found?.gen <= 2 ? romwram.gbLiveEntry(found, romloc, addresses).entry : expanded ? parse.expandedEntry(found, romloc?.data?.maps3, romloc?.items?.names) : found;
     const species = romloc?.species || null;
     // what the play view does (web/views/play.mjs): a GBA ROM's own species table – for an expanded engine also its own
     // item names and move numbers (server/lib/romloc.mjs ownTables3)
     // (and the ROM's types and badge flags: the battle's current types, Gen 3 badges)
-    const T = (entry?.gen === 3 && species ? T0.withSpecies(species, romloc) : T0).withRom(romloc);
+    // (and a DS hack with a game code of its own: its Pokémon past 649 by its own names – shared/hackprofiles.mjs)
+    const T = ((entry?.gen === 3 || entry?.hack) && species ? T0.withSpecies(species, romloc) : T0).withRom(romloc);
     // the app's own run logic (web/lib/run.mjs): every team read goes into a solo Nuzlocke document like the play view's
     // snapshots do – a new catch is filed under its area, named like the place sign names it
     let run = null;
@@ -62,7 +65,9 @@ function helper() {
     } catch (err) {
       run = { error: String(err?.message || err) };
     }
-    ctx = { run, parse, location, routes, romloc, data: names, T, T0, entry, maps, tables: { maps, loc2, loc3, gen4 }, rom: romloc?.data || null, species, hack: entry?.gen === 3 && species?.engine === 'expanded' && !species?.map, names: api.names.en, state: {}, rawState: {}, header };
+    // (the play view's self-check over every read the plan makes – shared/live/selfcheck.mjs: a check's `selfcheck` says
+    // whether souldew's own checks would have called anything "unsure" by then)
+    ctx = { run, parse, location, routes, romloc, data: names, T, T0, entry, maps, tables: { maps, loc2, loc3, gen4 }, rom: romloc?.data || null, species, hack: entry?.gen === 3 && species?.engine === 'expanded' && !species?.map, names: api.names.en, state: {}, rawState: {}, header, selfcheck, self: new selfcheck.SelfCheck(), selfFails: [] };
     return {
       entry: entry?.id || null,
       vanilla: romloc?.vanilla ?? null,
@@ -91,6 +96,23 @@ function helper() {
     return { gen: r.gen, id: r.id, map: r.map, romName: r.romName ?? null, table: table || null, shown: shown || null };
   }
 
+  /** One read into the self-check (the play view's SelfCheck), with what the readers left in the state. */
+  function noteSelf(res) {
+    const c = ctx.selfcheck.takeChecks(ctx.state);
+    const v = ctx.selfcheck.partyVerdict(res, c);
+    ctx.self.see('party', v);
+    if (v && !v.ok) ctx.selfFails.push({ feature: 'party', why: v.why, strong: !!v.strong });
+    // (every read so far: how many failed, how many of them as a misread the checks can tell – stats no Pokémon has)
+    ctx.selfCount = ctx.selfCount || { reads: 0, failed: 0, strong: 0 };
+    if (v) ctx.selfCount.reads++;
+    if (v && !v.ok) ctx.selfCount.failed++;
+    if (v?.strong) ctx.selfCount.strong++;
+    if (c?.location) {
+      ctx.self.see('location', c.location.ok ? { ok: true } : { ok: false, why: c.location.why });
+      if (!c.location.ok) ctx.selfFails.push({ feature: 'location', why: c.location.why });
+    }
+  }
+
   function team(raw = false) {
     const { parse, entry, state } = ctx;
     if (!entry) return { error: 'no entry' };
@@ -100,6 +122,7 @@ function helper() {
     let res = null;
     for (let i = 0; i < 4; i++) {
       res = parse.readLiveParty(entry, e.read, T, raw ? ctx.rawState : state);
+      if (!raw) noteSelf(res);
       if (!res?.torn) break;
     }
     if (!res) return null;
@@ -108,6 +131,11 @@ function helper() {
     // (the play view reads every 0.7 s and the DS battle search runs in 1 MB steps: a check gives it a few steps)
     let fight = null;
     for (let i = 0; i < (entry.gen >= 4 ? 6 : 1) && !fight?.enemy; i++) fight = parse.readLiveBattle(entry, e.read, T, raw ? ctx.rawState : state, res.party);
+    if (!raw && fight?.enemy) {
+      const b = ctx.selfcheck.battleOk(fight, entry.gen);
+      ctx.self.see('battle', b.ok ? { ok: true } : { ok: false, why: b.why });
+      if (!b.ok) ctx.selfFails.push({ feature: 'battle', why: b.why });
+    }
     return {
       // the HP the play view shows: in battle the battle copy's (withBattleHp), the party struct lags there
       // (itemLabel: the name the play view would show – '' for an item it can't name)
@@ -115,6 +143,7 @@ function helper() {
       boxes: Array.isArray(res.boxes) ? res.boxes.length : null,
       ...(Array.isArray(res.box) ? { box: res.box.map((m) => ({ species: m.species, level: m.level, nickname: m.nickname, key: m.key })) } : {}),
       badges: res.badges ?? null,
+      ...(raw ? {} : { selfcheck: { ...ctx.self.status(), fails: ctx.selfFails.splice(0).slice(-5), count: { ...ctx.selfCount } } }),
       battle: fight ? { kind: fight.kind, enemy: fight.enemy ? { species: fight.enemy.species, name: name(fight.enemy.species), level: fight.enemy.level, hp: fight.enemy.hp, maxHp: fight.enemy.maxHp, moves: fight.enemy.moves || [], ...(fight.enemy.types ? { types: fight.enemy.types } : {}), ...(fight.enemy.status !== undefined ? { status: fight.enemy.status } : {}), ...(fight.enemy.catchRate ? { catchRate: fight.enemy.catchRate } : {}) } : null, active: fight.active || null, ...(fight.balls ? { balls: fight.balls } : {}) } : null,
     };
   }

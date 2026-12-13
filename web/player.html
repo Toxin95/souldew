@@ -34,6 +34,24 @@
   }
   const q = new URLSearchParams(location.search);
 
+  // ---- the game clock (shared/clock.mjs) ---------------------------------------------------------------------------
+  // ?clock=<minutes>: the game's clock at the computer's time plus that. The cores (melonDS, mGBA) ask the
+  // page's clock for the time (Emscripten: Date.now() / new Date()) whenever the game reads its clock – so this frame's
+  // clock runs that much ahead (or behind), and a loaded save state comes up at "now + offset" too. Only the time of day
+  // moves: every difference between two readings (the pacing uses performance.now() anyway) stays what it was.
+  {
+    const offset = (Number(q.get('clock')) || 0) * 60000;
+    if (offset && Math.abs(offset) <= 400 * 86400000) {
+      const RealDate = Date;
+      const now = () => RealDate.now() + offset;
+      window.Date = new Proxy(RealDate, {
+        construct: (T, args, nt) => Reflect.construct(T, args.length ? args : [now()], nt),
+        apply: () => new RealDate(now()).toString(),
+        get: (T, p, r) => (p === 'now' ? now : Reflect.get(T, p, r)),
+      });
+    }
+  }
+
   // ---- frame pacing (lib/pacer.mjs) -------------------------------------------------------------------
   // RetroArch's own timing sleeps on setTimeout, which a coarse system timer (Windows) stretches – fast-forward capped
   // near 2×, stalls at 1×. Its audio sync and fast-forward limit are off (raCfg below); the core's requests for its next
@@ -106,7 +124,11 @@
     }, 25);
   });
 
-  const CORE ={ nds: 'melonds', gba: 'mgba', gbc: 'gambatte', gb: 'gambatte' };
+  // Game Boy / Game Boy Color on mGBA (MPL-2.0), as the GBA – until 3.0.1 on Gambatte, which is GPL-2.0-only and can't
+  // share one program with the GPL-3.0 RetroArch every EmulatorJS core is linked with. What changed with it: the Game
+  // Boy's model comes from the cartridge (gbModel below), the cartridge clock travels in the battery save (gbClock
+  // below), Gambatte's save states stay where they are (they load only into Gambatte – the play view says so).
+  const CORE = { nds: 'melonds', gba: 'mgba', gbc: 'mgba', gb: 'mgba' };
   const system = q.get('system');
   window.EJS_player = '#game';
   window.EJS_pathtodata = '/vendor/emulatorjs/';
@@ -146,6 +168,9 @@
     keyboardInput: 'disabled',
     altKeyboardInput: 'disabled',
     'save-save-interval': '15',
+    // Game Boy games on mGBA: no Super Game Boy frame around the picture (Red and Blue are Super Game Boy games); the
+    // model is set per cartridge before the core starts (gbModel)
+    mgba_sgb_borders: 'OFF',
   };
   // No pointer lock at all in here (EmulatorJS' canvas click handler, RetroArch's mouse grab): the mouse must
   // stay free so a click outside the game works and DS touch uses absolute coordinates.
@@ -153,6 +178,10 @@
   document.addEventListener('pointerlockchange', () => document.pointerLockElement && document.exitPointerLock());
   const E = () => window.EJS_emulator;
   const GM = () => E() && E().gameManager;
+  // The console the running core emulates: EmulatorJS names it after the core ("gba" for mGBA) – a Game Boy game on mGBA
+  // is still a Game Boy ('gb', for Game Boy Color games too, as with Gambatte before).
+  const gbOnMgba = () => (system === 'gb' || system === 'gbc') && window.EJS_core === 'mgba';
+  const emuSystem = () => (gbOnMgba() ? 'gb' : E()?.getCore(true));
 
   // RetroArch settings EmulatorJS has no option for, appended to the retroarch.cfg it writes at boot. Fast-forward plays
   // the classic sound – the song at normal pitch in pieces, skipping ahead (RetroArch drops what doesn't fit) – and the
@@ -336,12 +365,17 @@
     } catch (err) {
       console.warn('retroarch.cfg not patched', err);
     }
+    let clock = null; // a Game Boy clock cartridge's clock, from the save
+    const dir = `/data/saves/${SAVE_DIRS[window.EJS_core] || window.EJS_core}`;
+    // (a Game Boy game on mGBA: under the name RetroArch looks for, .srm – it loads the save and the clock next to it
+    // (.rtc) before the core starts, and mGBA reads the cartridge clock only then; the other cores' saves arrive through
+    // the play view's loadSave, a restart)
+    bootSavePath = `${dir}/${romBase}.${isDsv() ? 'dsv' : gbOnMgba() ? 'srm' : 'sav'}`;
     try {
-      const bytes = await savePromise;
-      const dir = `/data/saves/${SAVE_DIRS[window.EJS_core] || window.EJS_core}`;
-      bootSavePath = `${dir}/${romBase}.${isDsv() ? 'dsv' : 'sav'}`;
+      let bytes = await savePromise;
+      if (gb.clock && bytes?.length) ({ sram: bytes, clock } = gb.lib.splitClock(bytes));
       if (bytes?.length) {
-        try { gm.FS.mkdirTree ? gm.FS.mkdirTree(dir) : gm.FS.mkdir(dir); } catch (err) { /* exists */ }
+        mkdirs(gm, dir);
         gm.FS.writeFile(bootSavePath, isDsv() ? toDsv(bytes) : bytes);
         bootSave = 'loaded';
       } else if (saveUrl) {
@@ -353,6 +387,70 @@
       console.warn('save preload failed', err);
       bootSave = 'failed';
     }
+    if (gb.clock) bootClock(gm, clock);
+  }
+  function mkdirs(gm, dir) {
+    try { gm.FS.mkdirTree ? gm.FS.mkdirTree(dir) : gm.FS.mkdir(dir); } catch (err) { /* exists */ }
+  }
+
+  // ---- the Game Boy on mGBA: model and cartridge clock (lib/gbclock.mjs) -------------------------------------------
+  // Read before EmulatorJS starts (see the end of this script): the cartridge's header picks the model (Gambatte's
+  // "Auto": a Game Boy Color for its games, the original Game Boy for the rest) and tells a clock cartridge (Gold,
+  // Silver, Crystal). Its clock lives next to the save in RetroArch's .rtc – the 48-byte footer souldew keeps at the
+  // end of the battery save, so the save carries it (and the fast player's clock comes over, and back).
+  const gb = { lib: null, clock: false, from: null };
+  const gbReady = !gbOnMgba() ? Promise.resolve() : Promise.all([
+    import('/lib/gbclock.mjs'),
+    fetch(window.EJS_gameUrl).then((r) => (r.ok ? r.arrayBuffer() : null)).then((b) => (b ? new Uint8Array(b, 0, Math.min(b.byteLength, 0x150)) : null)).catch(() => null),
+  ]).then(([lib, header]) => {
+    gb.lib = lib;
+    gb.clock = lib.hasClock(header);
+    window.EJS_defaultOptions.mgba_gb_model = lib.gbModel(header);
+    // a Game Boy Color game's colours as its screen showed them (Gambatte's default, the fast player's SameBoy too);
+    // the original Game Boy's grey stays as it is
+    window.EJS_defaultOptions.mgba_color_correction = 'Auto';
+  });
+  /** mGBA's Game Boy state (after RetroArch's 16-byte container when there is one): it starts with 0x0040xxxx. */
+  function mgbaGbState(u8) {
+    const o = u8?.length > 16 && String.fromCharCode(...u8.subarray(0, 7)) === 'RASTATE' ? 16 : 0;
+    return !!u8 && u8.length > o + 4 && u8[o + 2] === 0x40 && u8[o + 3] === 0x00;
+  }
+  const rtcPath = (savePath) => savePath.replace(/\.[^./]+$/, '.rtc');
+  const nowSec = () => Math.floor(Date.now() / 1000); // (the game clock setting moves the page's clock: the clock follows it)
+  function readFile(gm, path) {
+    try {
+      return gm.FS.analyzePath(path).exists ? gm.FS.readFile(path) : null;
+    } catch {
+      return null;
+    }
+  }
+  /**
+   * The clock the core starts with: the one in the save; else the one this player kept (a save of a game played here
+   * before the clock was in it); else Gambatte's (the player until 3.0.1 – its file stays as it is); else day 0 from now,
+   * as the fast player gives a save without one. Never the 0xFF of an empty cartridge: mGBA would read a stopped clock.
+   */
+  function bootClock(gm, clock) {
+    try {
+      const path = rtcPath(bootSavePath);
+      mkdirs(gm, path.slice(0, path.lastIndexOf('/')));
+      if (!clock && bootSave === 'none') clock = gb.lib.freshClock(nowSec()); // a new game: a new cartridge's clock
+      let from = clock ? 'save' : null;
+      if (!clock && gb.lib.saneClock(readFile(gm, path))) from = 'kept';
+      if (!from) {
+        clock = gb.lib.gambatteClock(readFile(gm, `/data/saves/${SAVE_DIRS.gambatte}/${romBase}.rtc`), nowSec());
+        from = clock ? 'gambatte' : 'fresh';
+        if (!clock) clock = gb.lib.freshClock(nowSec());
+      }
+      if (clock) gm.FS.writeFile(path, clock);
+      gb.from = from;
+    } catch (err) {
+      console.warn('cartridge clock not set', err);
+    }
+  }
+  /** The battery save as souldew keeps it: the cartridge RAM, plus the clock footer for a clock cartridge. */
+  function withGbClock(sram) {
+    if (!gb.clock || !sram) return sram;
+    return gb.lib.withClock(sram, readFile(GM(), rtcPath(GM().getSaveFilePath())));
   }
   const heap = () => GM().Module.HEAPU8;
 
@@ -387,15 +485,9 @@
   }
   function stateRamSpec(st) {
     const c = E().getCore();
-    const sys = E().getCore(true);
+    const sys = emuSystem();
     if (c === 'mgba' && sys === 'gba') return { off: 16 + 0x21000, len: 0x40000, size: 0x48000 };
-    if (c === 'mgba') return { off: 16 + 0x4400, len: 0x8000, size: 0x8000 };
-    if (c === 'gambatte') {
-      const p = indexOfBytes(st, new TextEncoder().encode('wram\0'));
-      if (p < 0) return null;
-      const len = (st[p + 5] << 16) | (st[p + 6] << 8) | st[p + 7];
-      return { off: p + 8, len, size: len };
-    }
+    if (c === 'mgba') return { off: 16 + 0x4400, len: 0x8000, size: 0x8000 }; // Game Boy: WRAM, all 8 banks
     return null;
   }
   function locateFromState() {
@@ -421,14 +513,14 @@
     if (!was) E().pause(true);
     let r = null;
     try {
-      r = E().getCore(true) === 'nds' ? locateNds() : locateFromState();
+      r = emuSystem() === 'nds' ? locateNds() : locateFromState();
     } catch (e) {
       r = null;
     } finally {
       if (!was) E().play(true);
     }
     ram.tried++;
-    if (r) Object.assign(ram, r, { system: E().getCore(true) });
+    if (r) Object.assign(ram, r, { system: emuSystem() });
     return r;
   }
   function toOff(a) {
@@ -534,7 +626,9 @@
     return null;
   }
   function drawScaled(src, sx, sy, sw, sh, maxW) {
-    const scale = Math.min(1, maxW / sw);
+    // maxW is the width of a 4:3 picture; a wider one may be as tall as that one (a width cap alone shrank wide
+    // pictures to a strip)
+    const scale = Math.min(1, maxW / Math.min(sw, (sh * 4) / 3));
     const w = Math.max(1, Math.round(sw * scale));
     const h = Math.max(1, Math.round(sh * scale));
     const ctx = shotCtx(w, h);
@@ -1127,7 +1221,7 @@
   }
   window.__emu = {
     ready: false,
-    system: () => E()?.getCore(true),
+    system: () => (E() ? emuSystem() : undefined),
     locateRam,
     ramInfo: () => ({ ...ram }),
     read,
@@ -1188,6 +1282,8 @@
     },
     getState: () => GM().getState(),
     loadState: (u8) => {
+      // (a Game Boy game: a state of the browser player's Gambatte before 3.0.2 isn't mGBA's – refused, the game goes on)
+      if (gbOnMgba() && !mgbaGbState(u8)) return false;
       cutAudio();
       return GM().loadState(u8);
     },
@@ -1207,14 +1303,19 @@
     getSave() {
       GM().functions.saveSaveFiles();
       const bytes = GM().getSaveFile(false);
-      return bytes && isDsv() ? fromDsv(bytes) : bytes;
+      return bytes && isDsv() ? fromDsv(bytes) : withGbClock(bytes);
     },
     /** How the app's save reached the core at boot: 'loaded' | 'none' | 'failed' | 'missed' | 'pending'. */
     bootSave: () => bootSave,
     loadSave(bytes) {
       const path = GM().getSaveFilePath();
-      const dir = path.slice(0, path.lastIndexOf('/'));
-      try { GM().FS.mkdirTree ? GM().FS.mkdirTree(dir) : GM().FS.mkdir(dir); } catch (e) { /* exists */ }
+      mkdirs(GM(), path.slice(0, path.lastIndexOf('/')));
+      if (gb.clock) {
+        // (a clock cartridge: the clock in the save goes next to it – RetroArch loads both again)
+        const { sram, clock } = gb.lib.splitClock(bytes);
+        bytes = sram;
+        if (clock) GM().FS.writeFile(rtcPath(path), clock);
+      }
       GM().FS.writeFile(path, isDsv() ? toDsv(bytes) : bytes);
       GM().loadSaveFiles();
       cutAudio();
@@ -1327,7 +1428,7 @@
           mixers: audio.chains?.counts() ?? null, // live (1 once attached), built in all, contexts the core left behind and closed here
           mode: audio.mode,
         },
-        pacing: { fps: PACE_FPS, displayHz: pacer?.disp ? +(1000 / pacer.disp).toFixed(1) : null, speed: speed === Infinity ? 'max' : speed, fullTurbo, threads: !!window.EJS_threads, core: window.EJS_core },
+        pacing: { fps: PACE_FPS, displayHz: pacer?.disp ? +(1000 / pacer.disp).toFixed(1) : null, speed: speed === Infinity ? 'max' : speed, fullTurbo, threads: !!window.EJS_threads, core: window.EJS_core, ...(gbOnMgba() ? { gbModel: window.EJS_defaultOptions.mgba_gb_model || null, gbClock: gb.from } : {}) },
         last: perfLog.last,
         totals: { underruns: sound.underruns, ffHoles: sound.ffHoles, longTasks: sound.longTasks },
       };
@@ -1405,7 +1506,7 @@
     // EmulatorJS flushed the battery save on its own (periodic 'save-save-interval' or on exit) →
     // let the app write it to disk right away. Our own __emu.getSave() doesn't fire this event.
     try { E().on('saveSaveFiles', () => window.parent?.postMessage({ type: 'emu-saved' }, location.origin)); } catch (e) { /* older API */ }
-    window.parent?.postMessage({ type: 'emu-started', core: E().getCore(), system: E().getCore(true) }, location.origin);
+    window.parent?.postMessage({ type: 'emu-started', core: E().getCore(), system: emuSystem() }, location.origin);
   };
   const forwardKey = (e, down) => window.parent?.postMessage({
     type: 'emu-key', key: e.key, code: e.code, keyCode: e.keyCode, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, down, repeat: e.repeat,
@@ -1545,6 +1646,8 @@
       startPads(c);
     })
     .catch((e) => console.warn('controls not applied', e))
+    .then(() => gbReady)
+    .catch((e) => console.warn('Game Boy model not read', e))
     .then(() => pacerReady)
     .catch((e) => {
       // (can't happen short of a broken install) – the display's frames drive the core directly then

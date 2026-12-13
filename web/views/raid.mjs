@@ -8,7 +8,7 @@ import { Icon } from '../lib/icons.mjs';
 import { t } from '../lib/i18n.mjs';
 import { useRaid } from '../lib/raid.mjs';
 import { speciesName } from '../lib/data.mjs';
-import { players as getPlayers, slotsOf } from '../lib/run.mjs';
+import { players as getPlayers, slotsOf, runMode } from '../lib/run.mjs';
 import { RAID, FULL, rosterOf, raidResult, durationText } from '/shared/raid.mjs';
 
 const CSS = `
@@ -235,12 +235,17 @@ export function RaidStart({ online = null }) {
   const [open, setOpen] = useState(false);
   const [pick, setPick] = useState(null);
   const [why, setWhy] = useState('');
-  if (!hub || !manifest || !hub.available()) return null;
+  if (!hub || !manifest || runMode(manifest) === 'nuzlocke') return null;
+  const others = slotsOf(manifest).filter((s) => s !== me);
+  if (!others.length) return null;
+  // (a run with partners whose rules have raids off: the button stays, greyed, and says so – never left out silently)
+  if (!hub.available()) {
+    const off = t('raid.whyOff', 'Raids are off in this run’s rules.');
+    return html`<button type="button" class="btn ghost" disabled title=${off} aria-label=${`${t('raid.title', 'Raid')} – ${off}`}><${Icon} name="bolt" size=${16} />${t('raid.title', 'Raid')}</button>`;
+  }
   if (online) hub.online = online;
   const names = getPlayers(doc, manifest);
   const name = (s) => names[s]?.name || s.toUpperCase();
-  const others = slotsOf(manifest).filter((s) => s !== me);
-  if (!others.length) return null;
   const busy = hub.activeFor();
   const mine = hub.capOf(me)?.game;
   const myWhy = mine && !mine.ok ? raidWhyText(mine.why) : '';
@@ -253,7 +258,7 @@ export function RaidStart({ online = null }) {
   };
   if (!open) {
     return html`<button type="button" class="btn ghost" disabled=${!!busy} onClick=${() => setOpen(true)}
-      title=${busy ? t('raid.busyMine', 'You’re in a raid already.') : t('raid.startHint', 'Fight the next trainer together: one shared HP pool for all of you.')}>
+      title=${busy ? t('raid.busyMine', 'You’re in a raid already.') : myWhy || t('raid.startHint', 'Fight the next trainer together: one shared HP pool for all of you.')}>
       <${Icon} name="bolt" size=${16} />${t('raid.title', 'Raid')}</button>`;
   }
   return html`<div class="raid-start" role="group" aria-label=${t('raid.title', 'Raid')}>

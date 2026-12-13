@@ -1,7 +1,7 @@
 // Settings › Controls: the keyboard keys and the controller (which one plays, its buttons, navigating the app with it).
 import { html, useState, useEffect, useLayoutEffect, useRef } from '/vendor/htm-preact.mjs';
 import { t, currentLang } from '../../lib/i18n.mjs';
-import { BUTTONS, PRESETS, bindable, keyLabel, keyFor, resolve as resolveControls, presetMap, activePreset, detectLayout, currentLayout,
+import { BUTTONS, STICK_BUTTONS, PRESETS, bindable, keyLabel, keyFor, resolve as resolveControls, presetMap, activePreset, detectLayout, currentLayout,
   PAD_LABELS, PAD_PRESETS, PAD_HOTKEY_IDS, PAD_HOTKEY_DEFAULTS, padMap, padFamily, padLabel, pickPad, padKey, looksLikePad,
   HOTKEY_IDS, HOTKEY_ROWS, isHotkeyId, resolveHotkeys, refusedHotkeys, hotkeyBindable, sameCombo, plainCombo, combo, reservedCombo, assignKey, clearKey, changedBindings,
   padHotkeys, assignPad, PAD_NONE } from '../../lib/controls.mjs';
@@ -145,8 +145,10 @@ function KeyboardPanel({ saved, save }) {
     ${msg?.at === 'preset' && html`<div class="note row" role="status"><span class="grow">${msg.text}</span>
       <button class="btn small ghost" onClick=${() => { store(msg.undo); setMsg(null); }}>${t('ctl.undo', 'Undo')}</button></div>`}
     <table class="data ctl-table"><thead><tr><th>${t('keys.button', 'Console button')}</th><th>${t('keys.key', 'Key')}</th><th>${t('set.system', 'System')}</th></tr></thead><tbody>
-      ${BUTTONS.map((b) => html`<tr><td>${buttonLabel(b.id)}</td><td>${cap(b.id, buttonLabel(b.id), keyLabel(map[b.id]))}</td>
+      ${BUTTONS.filter((b) => !b.stick).map((b) => html`<tr><td>${buttonLabel(b.id)}</td><td>${cap(b.id, buttonLabel(b.id), keyLabel(map[b.id]))}</td>
         <td class="small faint">${(b.systems || SYS_ALL).map((s) => SYS_SHORT[s]).join(' · ')}</td></tr>${note(b.id)}`)}
+      <tr><td>${t('ctl.stick', 'Circle Pad ↑ ↓ ← →')}</td><td><span class="ctl-slots">${STICK_BUTTONS.map((b) => cap(b.id, buttonLabel(b.id), keyLabel(map[b.id]), ' ctl-slot'))}</span></td>
+        <td class="small faint">3DS</td></tr>${STICK_BUTTONS.map((b) => note(b.id))}
       <tr><th colspan="3">${t('guide.shortcuts', 'Shortcuts while playing')}</th></tr>
       ${HOTKEY_ROWS.map((r) => {
         const also = r.ids.length > 1
@@ -158,6 +160,7 @@ function KeyboardPanel({ saved, save }) {
           <td class="small faint">${also.length ? t('ctl.alsoKey', 'also {key}', { key: also.join(', ') }) : ''}</td></tr>${note(r.id)}`;
       })}
     </tbody></table>
+    <div class="row"><span class="small faint">${t('ctl.stickHint', 'Circle Pad (3DS): without keys of its own, the D-pad keys move it too in Sun / Moon and Ultra Sun / Ultra Moon, which walk with it. In X / Y and Omega Ruby / Alpha Sapphire they press only the D-pad – walking; give the Circle Pad keys to run or skate with it. With keys of its own, the D-pad keys are only the D-pad in every game.')}</span></div>
     <div class="row"><span class="small faint">${t('ctl.sneakHint', 'Circle Pad half tilt (3DS): hold it while walking and the Circle Pad tilts only part of the way – to sneak in Omega Ruby / Alpha Sapphire or walk slowly in other games.')}</span></div>
     <div class="row"><span class="small faint">${t('ctl.touch', 'Touch screen (DS): mouse click.')} ${t('ctl.resetBar', 'Reset, pause and the save states are always in the bar under the game too – also without a key.')}</span></div>
   </section>`;
@@ -309,7 +312,7 @@ function PadPanel({ saved, save, nav, saveNav }) {
       </div>
     </div>
     <table class="data"><thead><tr><th>${t('keys.button', 'Console button')}</th><th>${t('pad.button', 'Controller button')}</th></tr></thead><tbody>
-      ${BUTTONS.map((b) => row(b.id))}
+      ${BUTTONS.filter((b) => !b.stick).map((b) => row(b.id))}
       <tr><th colspan="2">${t('guide.shortcuts', 'Shortcuts while playing')}</th></tr>
       ${PAD_HOTKEY_IDS.map(row)}
     </tbody></table>

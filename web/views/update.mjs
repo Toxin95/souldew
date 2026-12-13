@@ -19,6 +19,8 @@ const setDismissed = (v) => {
   dismissed = v;
   for (const fn of dismissListeners) fn(v);
 };
+/** Did this launch say "Updated to …"? (the one-time GitHub star question stays away then: shared/starask.mjs) */
+export const updatedThisLaunch = () => updatedToastShown;
 
 export function useUpdate() {
   const [s, setS] = useState(null);

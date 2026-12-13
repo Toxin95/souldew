@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import { findEntry } from '../shared/live/parse.mjs';
 import {
-  CHEATS, CHEAT_GROUPS, CHEAT_AMOUNTS, MONEY_STEPS, MONEY_MAX, MASTER_BALL, ULTRA_BALL, POKE_BALL, FULL_RESTORE, REVIVE, MAX_REVIVE,
+  CHEATS, CHEAT_GROUPS, CHEAT_AMOUNTS, MONEY_STEPS, MONEY_MAX, MONEY_MAX_3DS, BP_STEPS, BP_MAX, moneyMax, bpSupported, bpCheat, cheatRegions, MASTER_BALL, ULTRA_BALL, POKE_BALL, FULL_RESTORE, REVIVE, MAX_REVIVE,
   applyCheat, addItem, cheatSupported, cheatsFor, checkedLive, bagLayoutKey, cheatAllowed, cheatBlock, moneySupported, moneyCheat, readMoneyFor,
 } from '../shared/live/cheats.mjs';
 import { DEFAULT_RULES, NEW_RUN_RULES, LEGACY_CHEAT_GROUPS, cheatGroups, cheatSetOf, rulesWithDefaults } from '../shared/rules.mjs';
@@ -80,7 +80,7 @@ const NEW_ITEMS = ['masterBall', 'ultraBall', 'pokeBall', 'fullRestore', 'revive
 
 test('the items: their number in every generation is the PokeAPI item of that name (pret for Gen 1/2)', () => {
   for (const [id, c] of Object.entries(CHEATS)) {
-    if (c.money) continue;
+    if (c.money || c.bp) continue;
     for (const gen of [3, 4, 5, 6, 7]) assert.equal(API.items[`gen${gen}`][c.items[gen]], c.key, `${id} gen ${gen}`);
     // Gen 1/2: the gift list's names (pret item constants) – the Master Ball is never a gift, so it isn't on that list
     for (const gen of [1, 2]) if (c.key !== 'master-ball') assert.equal(GB_GIFT_ITEMS[gen][c.items[gen]], c.key, `${id} gen ${gen}`);
@@ -88,12 +88,15 @@ test('the items: their number in every generation is the PokeAPI item of that na
   }
   assert.deepEqual([MASTER_BALL[1], MASTER_BALL[2], ULTRA_BALL[1], ULTRA_BALL[2], POKE_BALL[1], POKE_BALL[2]], [1, 1, 2, 2, 4, 5]);
   assert.deepEqual([FULL_RESTORE[3], REVIVE[3], MAX_REVIVE[3], FULL_RESTORE[7], REVIVE[7], MAX_REVIVE[7]], [19, 24, 25, 23, 28, 29]);
-  assert.deepEqual(Object.keys(CHEATS), ['rareCandy', 'maxRepel', ...NEW_ITEMS, 'money']);
+  assert.deepEqual(Object.keys(CHEATS), ['rareCandy', 'maxRepel', ...NEW_ITEMS, 'money', 'bp']);
   // every cheat belongs to a group a run can allow
   assert.ok(Object.values(CHEATS).every((c) => CHEAT_GROUPS.includes(c.group)));
   assert.deepEqual(CHEAT_AMOUNTS, [1, 10, 99]);
   assert.deepEqual(MONEY_STEPS, [1000, 10000, 100000, 'max']);
   assert.equal(MONEY_MAX, 999999);
+  assert.deepEqual([MONEY_MAX_3DS, moneyMax(RED), moneyMax(BLACK2), moneyMax(SUN), moneyMax(XY)], [9999999, 999999, 999999, 9999999, 9999999]);
+  assert.deepEqual(BP_STEPS, [100, 1000, 'max']);
+  assert.equal(BP_MAX, 9999);
 });
 
 test('which games get the new cheats: only bag layouts they were checked in – Rare Candies and Max Repels stay everywhere', () => {
@@ -106,10 +109,11 @@ test('which games get the new cheats: only bag layouts they were checked in – 
     assert.ok(checkedLive(e), name);
     for (const id of NEW_ITEMS) assert.ok(cheatSupported(e, id), `${name} ${id}`);
   }
-  // not checked in a running game: X/Y, Omega Ruby/Alpha Sapphire – the first two cheats only
+  // not checked in a running game: X/Y, Omega Ruby/Alpha Sapphire – the first two item cheats only (and the money, the
+  // Battle Points: checked on their own – see below)
   for (const [name, e] of Object.entries({ XY, ORAS })) {
     assert.equal(checkedLive(e), false, name);
-    assert.deepEqual(cheatsFor(e), ['rareCandy', 'maxRepel'], name);
+    assert.deepEqual(cheatsFor(e).filter((id) => !CHEATS[id].money && !CHEATS[id].bp), ['rareCandy', 'maxRepel'], name);
     for (const id of NEW_ITEMS) assert.equal(cheatSupported(e, id), false, `${name} ${id}`);
     assert.deepEqual(applyCheat('masterBall', e, memory(), {}), { error: 'unsupported' }, `${name}: not written untried`);
   }
@@ -139,15 +143,137 @@ test('which games get the new cheats: only bag layouts they were checked in – 
 // gameOfEntry to keep its link results off, and the money cheat finds a DS game's money through that table; 795f7cc
 // put it back three minutes later. Pure and deterministic since – 40 runs alone and 48 under load all passed. The
 // message names the coupling, so the next time says why.)
-test('money: offered where it was checked – the Game Boy, GBA and DS games with a known money address (Gen 3 in both languages), not the 3DS games', () => {
+test('money: offered where it was checked – the Game Boy, GBA and DS games with a known money address (Gen 3 in both languages), and the 3DS games', () => {
   for (const e of [RED, YELLOW, GOLD, CRYSTAL, RUBY, EMERALD, EMERALD_DE, FR, FR_DE, HG, DIAMOND, PLATINUM, BLACK, WHITE, BLACK2, entry({ platform: 'nds', code: 'IRDO' })]) {
     assert.ok(moneySupported(e), `${e.id}: no money cheat – its money comes from shared/linkbattle.mjs (GAMES / gameOfEntry); a game taken out there for its link results loses its money too`);
     assert.ok(cheatsFor(e).includes('money'), e.id);
   }
-  for (const e of [SUN, UM, XY, ORAS, entry({ platform: 'nds', code: 'IPKD' }), { ...EMERALD, scan3: true, retail3: true }, { ...GOLD, wram: { delta: 11, moved: { '0xD5B7': 1 } } }]) {
+  for (const e of [SUN, UM, XY, ORAS, ctr('0004000000175E00'), ctr('00040000001B5000'), ctr('0004000000055E00'), ctr('000400000011C500')]) {
+    assert.ok(moneySupported(e), e.id);
+    assert.ok(cheatsFor(e).includes('money'), e.id);
+  }
+  // Battle Points: the 3DS games whose trainer card showed them – not X/Y (no Battle Points before the Battle Maison)
+  assert.deepEqual([SUN, UM, ORAS, XY, RED, BLACK2].map((e) => bpSupported(e)), [true, true, true, false, false, false]);
+  assert.deepEqual(cheatsFor(SUN).slice(-2), ['money', 'bp']);
+  for (const e of [entry({ platform: 'nds', code: 'IPKD' }), { ...EMERALD, scan3: true, retail3: true }, { ...GOLD, wram: { delta: 11, moved: { '0xD5B7': 1 } } }]) {
     assert.equal(moneySupported(e), false, e.id);
   }
   assert.equal(moneySupported(null), false);
+});
+
+// The 3DS money and Battle Points: the Misc block a fixed distance after the bag (shared/live/cheats.mjs CTR misc – found
+// and checked live in Y, Omega Ruby, Sun and Ultra Moon 1.0).
+const CTR_MISC = {
+  SUN: { e: SUN, bag: 0x330d5934, misc: 0x330d8fbc, money: 4, bp: [0x11c, 4] },
+  UM: { e: UM, bag: 0x33011934, misc: 0x3301520c, money: 4, bp: [0x11c, 4] },
+  XY: { e: XY, bag: 0x08c67554, misc: 0x08c6a694, money: 8, bp: null },
+  ORAS: { e: ORAS, bag: 0x08c6ac80, misc: 0x08c6ddc8, money: 8, bp: [0x30, 2] },
+};
+/** A 3DS game's memory: a bag that checks out (an item in two pockets) and its Misc block with `money` and `bp`. */
+function ctrGame(name, { money = 3000, bp = 0, empty = false } = {}) {
+  const C = CTR_MISC[name];
+  const m = memory();
+  const gen7 = C.e.gen === 7;
+  if (!empty) {
+    // a Potion in Medicine, a Poké Ball in Items
+    const med = { SUN: 0xb48, UM: 0xb74, XY: 0x968, ORAS: 0x970 }[name];
+    m.poke(C.bag + med, gen7 ? g7(17, 3) : slot(17, 3));
+    m.poke(C.bag, gen7 ? g7(4, 5) : slot(4, 5));
+  }
+  if (gen7) {
+    // the pocket table behind the block (Sun/Moon, Ultra Sun/Ultra Moon)
+    const order = name === 'SUN' ? [0xb48, 0x000, 0x998, 0xc48, 0x6b8, 0xd68] : [0xb74, 0x000, 0x9c4, 0xc64, 0x6ac, 0xd70, 0xdfc];
+    m.poke(C.bag + (name === 'SUN' ? 0xde0 : 0xe28), order.flatMap((o) => le32(C.bag + o)));
+  }
+  m.poke(C.misc + C.money, le32(money));
+  if (C.bp) m.poke(C.misc + C.bp[0], C.bp[1] === 2 ? le16(bp) : le32(bp));
+  return m;
+}
+const V10 = { ctrVersion: '1.0' };
+
+test('3DS money: added and set to ₽9,999,999 in the Misc block after the bag, read back – Sun, Ultra Moon, X/Y, Omega Ruby/Alpha Sapphire', async () => {
+  for (const name of Object.keys(CTR_MISC)) {
+    const { e, misc, money: off } = CTR_MISC[name];
+    const m = ctrGame(name, { money: 5160 });
+    assert.equal(await readMoneyFor(e, m.read, V10), 5160, name);
+    assert.deepEqual(await applyCheat('money', e, m, V10, { amount: 100000 }), { ok: true, before: 5160, after: 105160, added: 100000 }, name);
+    assert.equal(u32(m, misc + off), 105160, name);
+    // past the old ₽999,999: the 3DS games hold seven digits
+    assert.deepEqual(await applyCheat('money', e, m, V10, { amount: 'max' }), { ok: true, before: 105160, after: 9999999, added: 9894839 }, name);
+    assert.equal(u32(m, misc + off), 9999999, name);
+    assert.deepEqual(await applyCheat('money', e, m, V10, { amount: 1000 }), { error: 'max', before: 9999999 }, name);
+    // a step past the cap stops at it
+    const n = ctrGame(name, { money: 9995000 });
+    assert.equal((await applyCheat('money', e, n, V10, { amount: 10000 })).after, 9999999, name);
+    // only the money's own bytes were written
+    assert.equal(m.writes, 2, name);
+  }
+});
+
+test('3DS Battle Points: added and set to 9,999 – Sun, Ultra Moon (u32), Omega Ruby/Alpha Sapphire (u16); never in X/Y', async () => {
+  for (const name of ['SUN', 'UM', 'ORAS']) {
+    const { e, misc, bp: [off, n] } = CTR_MISC[name];
+    const m = ctrGame(name, { bp: 40 });
+    assert.deepEqual(await applyCheat('bp', e, m, V10, { amount: 1000 }), { ok: true, before: 40, after: 1040, added: 1000 }, name);
+    assert.equal(n === 2 ? u16(m, misc + off) : u32(m, misc + off), 1040, name);
+    assert.deepEqual(await applyCheat('bp', e, m, V10, { amount: 'max' }), { ok: true, before: 1040, after: 9999, added: 8959 }, name);
+    assert.deepEqual(await applyCheat('bp', e, m, V10, { amount: 100 }), { error: 'max', before: 9999 }, name);
+    // Omega Ruby: the two bytes only – the money in front of them stays
+    if (n === 2) assert.equal(u32(m, misc + 8), 3000, name);
+  }
+  assert.deepEqual(await applyCheat('bp', XY, ctrGame('XY'), V10, { amount: 100 }), { error: 'unsupported' });
+  assert.deepEqual(await bpCheat(XY, ctrGame('XY'), V10, 100), { error: 'unsupported' });
+});
+
+test('3DS money and Battle Points: only in the game without an update, only with the bag where that version keeps it', async () => {
+  for (const name of Object.keys(CTR_MISC)) {
+    const { e } = CTR_MISC[name];
+    // an update (or souldew can't tell which one runs): said, nothing written
+    for (const state of [{}, { ctrVersion: '1.5' }, { ctrVersion: null }]) {
+      const m = ctrGame(name);
+      assert.deepEqual(await applyCheat('money', e, m, state, { amount: 1000 }), { error: 'notFound', why: 'update' }, `${name} ${JSON.stringify(state)}`);
+      assert.equal(m.writes, 0, name);
+    }
+    // no bag at the address (another update's heap, the title screen): not found, nothing written
+    const off = memory();
+    off.poke(CTR_MISC[name].misc + CTR_MISC[name].money, le32(3000));
+    off.poke(CTR_MISC[name].bag, [0xff, 0xff, 0xff, 0xff]);
+    assert.deepEqual(await applyCheat('money', e, off, V10, { amount: 1000 }), { error: 'notFound' }, name);
+    assert.equal(off.writes, 0, name);
+    // a new game's empty bag at that address is fine
+    const fresh = ctrGame(name, { empty: true });
+    assert.equal((await applyCheat('money', e, fresh, V10, { amount: 1000 })).after, 4000, name);
+    // a value the game can't hold: not its money
+    const odd = ctrGame(name, { money: 10000000 });
+    assert.deepEqual(await applyCheat('money', e, odd, V10, { amount: 1000 }), { error: 'notFound' }, name);
+  }
+  // a bag the search found elsewhere doesn't move the money: it is read after the bag at the version's address only
+  const s = ctrGame('SUN');
+  assert.equal(await readMoneyFor(SUN, s.read, { ...V10, ctrBag: { base: 0x330e0000, how: 'table' } }), 3000);
+  const elsewhere = memory();
+  elsewhere.poke(0x330d5934, [0xff, 0xff, 0xff, 0xff]); // (not a bag at the version's address)
+  assert.equal(await readMoneyFor(SUN, elsewhere.read, { ...V10, ctrBag: { base: 0x330e0000, how: 'table' } }), null);
+});
+
+test('3DS money and Battle Points: the 3DS player watches the Misc block of the version they were checked in', () => {
+  const reg = (e) => cheatRegions(e).filter((r) => r.name === 'money').map((r) => [r.addr, r.len]);
+  assert.deepEqual(reg(SUN), [[0x330d8fbc, 0x120]]);
+  assert.deepEqual(reg(UM), [[0x3301520c, 0x120]]);
+  assert.deepEqual(reg(XY), [[0x08c6a694, 12]]);
+  assert.deepEqual(reg(ORAS), [[0x08c6ddc8, 0x32]]);
+  assert.deepEqual(reg(RED), []);
+});
+
+test('3DS money and Battle Points in the menu, the question, the answer and the log', () => {
+  assert.match(M.cheatConfirmText({ id: 'money', amount: 'max' }, { moneyMax: moneyMax(SUN) }), /9,999,999/);
+  assert.match(M.cheatConfirmText({ id: 'money', amount: 'max' }), /999,999/);
+  assert.match(M.cheatConfirmText({ id: 'bp', amount: 'max' }), /9,999/);
+  assert.match(M.cheatConfirmText({ id: 'bp', amount: 100 }), /100 Battle Points/);
+  assert.match(M.cheatDoneText('bp', { added: 1000, after: 1040 }), /\+1,000 Battle Points.*1,040/);
+  assert.match(M.cheatFailText('bp', { error: 'max' }).text, /9,999/);
+  assert.match(M.cheatFailText('money', { error: 'max' }, { moneyMax: 9999999 }).text, /9,999,999/);
+  assert.match(M.cheatFailText('money', { error: 'notFound', why: 'update' }).text, /without an update/);
+  assert.match(M.cheatFailText('bp', { error: 'notFound' }).title, /Battle Points/);
 });
 
 // ---- items: pockets, amounts, caps --------------------------------------------------------------------------
@@ -194,7 +320,8 @@ test('Gen 2: the balls into the Ball pocket – its 12 slots, never past them in
   bad.poke(0xd5b7, [0, 0xff]);
   bad.poke(0xd5e1, [0, 0xff]);
   bad.poke(balls, [13, ...Array.from({ length: 13 }, () => [0x05, 1]).flat(), 0xff]);
-  assert.deepEqual(applyCheat('pokeBall', GOLD, bad, {}), { error: 'notFound' });
+  assert.deepEqual(applyCheat('pokeBall', GOLD, bad, {}), { error: 'notFound', why: 'balls' });
+  assert.equal(bad.writes, 0);
 });
 
 /** A Gen 3 bag behind the save block pointers (Emerald / FireRed), quantities XOR the key's low half, money XOR all of it. */
@@ -684,4 +811,23 @@ test('the menu’s question, answer and failure – with a details line for a re
   assert.equal(M.cheatFailText('money', { error: 'max', before: 999999 }).text.split('\n')[0], 'You already have the most money the game holds (₽999,999).');
   assert.equal(M.cheatFailText('revive', { error: 'max', before: 99 }).text.split('\n')[0], 'Your bag already holds as many of this item as the game allows (99 × Revive).');
   assert.match(M.cheatFailText('revive', { error: 'write', why: 'range' }).text, /^The game’s memory couldn’t be changed\.\nDetails: write · range$/);
+});
+
+// Ticket #103 (3.3.1, Alpha Sapphire): the run allowed Master Balls, the menu never offered them – X/Y and Omega Ruby /
+// Alpha Sapphire have only Rare Candies and Max Repels so far (checkedLive). The menu now says which allowed ones this
+// game doesn't offer yet.
+test('the cheats menu names the allowed cheats this game doesn\'t offer yet', () => {
+  const text = (v) => (v == null || typeof v === 'boolean' ? '' : typeof v !== 'object' ? String(v)
+    : Array.isArray(v) ? v.map(text).join('') : typeof v.type === 'function' ? '' : text(v.props?.children));
+  const oras = entry({ platform: '3ds', titleId: '000400000011C500' }) || TABLE.games.find((g) => g.id === 'oras');
+  const ids = cheatsFor(oras);
+  assert.ok(!ids.some((id) => CHEATS[id].group === 'masterBall'), 'Omega Ruby / Alpha Sapphire: no Master Balls yet');
+  const base = { ids, why: null, hint: '', amount: 1, onAmount() {}, onPick() {} };
+  const shown = text(M.CheatMenu({ ...base, missing: ['masterBall', 'healing'] }));
+  assert.match(shown, /not offered in this game yet: Master Balls, Full Restores and Revives\./);
+  assert.doesNotMatch(text(M.CheatMenu({ ...base, missing: [] })), /not offered/);
+  assert.doesNotMatch(text(M.CheatMenu({ ...base, why: 'Not during a battle.', missing: ['masterBall'] })), /not offered/, 'a reason line already says why nothing works');
+  const src = readFileSync(new URL('../web/views/play.mjs', import.meta.url), 'utf8');
+  assert.match(src, /cheatGroups\(runRules\)\.filter\(\(g\) => \(g !== 'bp' \|\| cheatEntry\?\.platform === '3ds'\)\n\s+&& !cheatIds\.some\(\(id\) => CHEATS\[id\]\?\.group === g\)\)/);
+  assert.match(src, /missing=\$\{cheatMissing\}/);
 });

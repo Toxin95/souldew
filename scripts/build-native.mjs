@@ -11,6 +11,7 @@
 //                                SameBoy (needs RGBDS for SameBoy's boot ROM), DS on melonDS's core library
 //
 //   node scripts/build-native.mjs [--platform win32-x64] [--only nds,gba,gb,link] [--host-only] [--jobs n]
+//   node scripts/build-native.mjs --platform darwin-x64    (the Intel Mac part, cross-built on an Apple Silicon Mac)
 //   node scripts/build-native.mjs --check      (npm run dist: fails when the part is missing; SLS_NO_NATIVE=1 builds
 //                                               without it – the built-in browser emulator then plays everything)
 //
@@ -95,6 +96,13 @@ const MINGW = 'x86_64-w64-mingw32';
 const cc = process.env.CC || (win ? (cross ? `${MINGW}-gcc` : 'gcc') : 'cc');
 const cxx = process.env.CXX || (win ? (cross ? `${MINGW}-g++` : 'g++') : 'c++');
 
+// The Intel build on an Apple Silicon Mac (--platform darwin-x64): CMake takes the target's processor from the build
+// machine unless told otherwise – CMAKE_APPLE_SILICON_PROCESSOR=x86_64 makes every configure (FetchContent's and the
+// try-compiles included) see an x86_64 system, so no project picks its arm64/NEON code paths for an Intel binary.
+const MAC_CROSS = os === 'darwin' && process.platform === 'darwin' && cross;
+const MAC_ARCH = arch === 'arm64' ? 'arm64' : 'x86_64';
+if (MAC_CROSS) process.env.CMAKE_APPLE_SILICON_PROCESSOR = MAC_ARCH; // (every step's environment, below)
+
 const run = (cmd, a, o = {}) => {
   const words = cmd === cc || cmd === cxx ? [...PREFIX_MAP, ...a] : a;
   console.log(`$ ${cmd} ${words.join(' ')}`);
@@ -135,7 +143,8 @@ function onecoreStub() {
 /** CMake arguments for the target platform (the compiler, Windows cross build, a static runtime). */
 function cmakeTarget() {
   const a = ['-G', 'Ninja', '-DCMAKE_BUILD_TYPE=Release', '-DCMAKE_POLICY_VERSION_MINIMUM=3.5', ...prefixMapCmake(PREFIX_MAP)];
-  if (os === 'darwin') a.push(`-DCMAKE_OSX_ARCHITECTURES=${arch === 'arm64' ? 'arm64' : 'x86_64'}`, '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0');
+  if (os === 'darwin') a.push(`-DCMAKE_OSX_ARCHITECTURES=${MAC_ARCH}`, '-DCMAKE_OSX_DEPLOYMENT_TARGET=11.0');
+  if (MAC_CROSS) a.push(`-DCMAKE_APPLE_SILICON_PROCESSOR=${MAC_ARCH}`);
   if (win) {
     const st = `-static -static-libgcc -static-libstdc++${onecoreStub()}`;
     a.push(`-DCMAKE_C_COMPILER=${cc}`, `-DCMAKE_CXX_COMPILER=${cxx}`, `-DCMAKE_SHARED_LINKER_FLAGS=${st}`, `-DCMAKE_MODULE_LINKER_FLAGS=${st}`);
@@ -150,7 +159,9 @@ function cmakeTarget() {
 /**
  * souldew's patches to a checkout (native/<dir>/*.patch, in name order), each applied once: one whose reverse applies is
  * in already. melonDS: the depth of the 3D frame on screen for Shared World (native/melonds-patch); melonDS DS: the
- * function that hands it out (native/melonds-ds-patch).
+ * function that hands it out, and the game clock setting in its synchronized clock (native/melonds-ds-patch); mGBA's
+ * libretro core and SameBoy: the game clock setting (native/mgba-libretro-patch, native/sameboy-patch – the clock at
+ * the computer's time plus an offset, server/lib/native.mjs clockOptions).
  */
 function applyPatches(src, dir) {
   const d = join(root, 'native', dir);
@@ -185,6 +196,7 @@ function buildNds() {
 
 function buildGba() {
   const src = source('gba');
+  applyPatches(src, 'mgba-libretro-patch'); // (libretro.c only: the link host's libmgba from this checkout stays as it is)
   const build = join(src, `build-libretro-${plat}`);
   const off = ['QT', 'SDL', 'GL', 'GLES2', 'GLES3', 'EPOXY'].map((x) => `-DBUILD_${x}=OFF`);
   const no = ['FFMPEG', 'ZLIB', 'LIBZIP', 'MINIZIP', 'PNG', 'SQLITE3', 'ELF', 'LUA', 'EDITLINE', 'DISCORD_RPC', 'EPOXY', 'JSON_C'].map((x) => `-DUSE_${x}=OFF`);
@@ -204,6 +216,7 @@ function buildGba() {
  */
 function buildGb() {
   const src = source('gb');
+  applyPatches(src, 'sameboy-patch');
   const platform = win ? 'win' : os === 'darwin' ? 'osx' : 'unix';
   const roms = ['agb', 'cgb', 'cgb0', 'dmg', 'mgb', 'sgb', 'sgb2'];
   const built = join(src, 'build', 'bin', 'BootROMs');
@@ -222,7 +235,8 @@ function buildGb() {
   // SameBoy's libretro Makefile links with -install_name set to the full build path (LC_ID_DYLIB) – the prefix map
   // can't reach that, so the shipped core would carry the build folder (the account name). Nothing links against it
   // (libretro cores are dlopen'ed by path), so a plain name is enough.
-  if (os === 'darwin' && !cross) run('install_name_tool', ['-id', `@rpath/${SOURCES.gb.file}`, join(out, SOURCES.gb.file)]);
+  // (install_name_tool handles any architecture: the Intel core built on an Apple Silicon Mac gets the plain name too)
+  if (os === 'darwin' && process.platform === 'darwin') run('install_name_tool', ['-id', `@rpath/${SOURCES.gb.file}`, join(out, SOURCES.gb.file)]);
   license('gb', src);
 }
 
@@ -299,6 +313,7 @@ function buildMelonDS() {
  */
 function buildSameBoy(flags) {
   const src = source('sameboy');
+  applyPatches(src, 'sameboy-patch'); // (the same checkout as the fast player's core: the same clock code)
   const obj = join(src, `build-souldew-${plat}`);
   mkdirSync(obj, { recursive: true });
   // (pb12 is a build-time helper: host compiler)

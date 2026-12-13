@@ -20,6 +20,7 @@ import { RateLimit, worldTable, readCamera } from '/shared/world.mjs';
 import { dsWorldTable, dsPointers, dsReadFrame, dsDrawable } from '/shared/worldds.mjs';
 import { bagItems, removeItem, addItem, bagRoom, giftSupported, bagFamily } from '/shared/live/cheats.mjs';
 import { giftList } from '/shared/giftitems.mjs';
+import { diag } from './diag.mjs';
 import { feed, feedText, msg, live, encounter, players, rules as getRules, slotsOf, runMode } from './run.mjs';
 
 const TICK_MS = 500;
@@ -331,6 +332,8 @@ export class TogetherHub {
 
   _gift(e) {
     if (e.type === 'done' && e.gift.from === this.me) this._logGift(e.gift);
+    // (Help › "Save diagnostics": how each gift ended and why – the card shows the reason in words)
+    if (e.type !== 'change') diag('gift', { type: e.type, mine: e.gift.from === this.me, gen: e.gift.gen, item: e.gift.item, n: e.gift.n, pocket: e.gift.pocket ?? null, why: e.gift.why || null });
     this._emit({ type: `gift-${e.type}`, gift: e.gift });
   }
 
@@ -455,23 +458,38 @@ export function makeBag(get) {
       const c = cur();
       return !!c.entry && bagRoom(c.entry, read, c.state, item, n, pocketOpt(pocket)) === true;
     },
-    remove(item, n, pocket) {
+    async remove(item, n, pocket) {
       const c = cur();
-      return removeItem(c.entry, c.mem, c.state, item, n, pocketOpt(pocket));
+      return logged('remove', c, { item, n, pocket }, await removeItem(c.entry, c.mem, c.state, item, n, pocketOpt(pocket)));
     },
     async add(item, n, pocket) {
       const c = cur();
       // all of it or nothing: never part of a gift (a stack near its limit)
-      if (bagRoom(c.entry, read, c.state, item, n, pocketOpt(pocket)) !== true) return { error: 'full' };
+      if (bagRoom(c.entry, read, c.state, item, n, pocketOpt(pocket)) !== true) return logged('add', c, { item, n, pocket }, { error: 'full' });
       const res = await addItem(c.entry, c.mem, c.state, item, n, pocketOpt(pocket));
       if (res?.ok && res.added !== n) {
         await removeItem(c.entry, c.mem, c.state, item, res.added, pocketOpt(pocket));
-        return { error: 'changed' };
+        return logged('add', c, { item, n, pocket }, { error: 'changed', why: `added ${res.added}` });
       }
-      return res;
+      return logged('add', c, { item, n, pocket }, res);
     },
   };
   return bag;
+}
+
+/**
+ * A gift's bag write into the diagnostics (Help › "Save diagnostics"): the game, the item, and – when it was refused –
+ * the real answer (shared/live/cheats.mjs: error, the 3DS host's why, where a 3DS bag was looked for). → `res`.
+ */
+function logged(op, c, { item, n, pocket }, res) {
+  try {
+    const out = { type: op, game: c.entry?.id || null, item, n, pocket: pocket ?? null, ok: !!res?.ok };
+    if (!res?.ok) Object.assign(out, { error: String(res?.error || 'none'), ...(res?.why ? { why: String(res.why) } : {}), ...(res?.tried ? { tried: res.tried } : {}), ...(res?.scan ? { scan: res.scan } : {}) });
+    diag('gift', out);
+  } catch {
+    // (the diagnostics never stand in a gift's way)
+  }
+  return res;
 }
 
 const worldTables = new WeakMap(); // game entry → its Shared World table (or null)

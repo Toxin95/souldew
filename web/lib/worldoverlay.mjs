@@ -23,6 +23,9 @@ import {
   gbSheet, sheetFrames, GB_ANIMS, gen1Icon, gen2Icon, gen2MonPalette, gen2ObjPalette, DMG_SHADES, DMG_OBP0, samplePalette, paint, gbMapView,
   grassMask, gameFollower, gameFollowerTile,
 } from '/shared/worldgb.mjs';
+import { Trust, gbCheck, gbaCheck, romVerified } from '/shared/worldcheck.mjs';
+import { tableWhy, worldCodes } from '/shared/worldwhy.mjs';
+import { crc32Hex } from '/shared/checksum.mjs';
 
 const STATE_MS = 66; // the local state to the play view (it decides what goes out)
 const WAVE_MS = 2600; // an emote bubble
@@ -30,6 +33,7 @@ const HAND_MS = 2400; // the hands of a rock-paper-scissors round
 const A_CONFIRM_MS = 110; // after A: the game's own answer (a sign, a person) takes over first
 const A_CONFIRM_GB_MS = 250; // (the Game Boy games run their overworld every other frame: they answer later)
 const RETRO_A = 1 << 8; // libretro joypad bit of A (nativeplayer's input)
+const CHECK_MS = 250; // the self-check (shared/worldcheck.mjs) of a ROM the table wasn't verified with: a sample this often
 
 
 // a little four-point star over a shiny follower (party icons have no shiny colours in Gen 3) – original pixel art
@@ -62,6 +66,11 @@ export function installWorld(host) {
     rpsRound: (round) => st?.rpsRound?.(round),
     /** Playing together (web/lib/togetheroverlay.mjs): { battles, pops, tombs, ping } from the play view */
     together: (data) => st?.together?.(data),
+    /**
+     * For the play view's switch: { ok (this game has a table), why (null | 'checking' | 'unsafe' – the self-check –
+     * or, without a table, 'game' | 'language' | 'hack' | 'browser' | 'sprites') } – null before config().
+     */
+    status: () => (st ? st.status?.() || { ok: !!st.t, why: st.t ? null : st.why || 'game' } : null),
     /** Can this page show a rock-paper-scissors game right now (Shared World on, the overworld on screen)? */
     canPresent: () => !!st?.canPresent?.(),
     /** Does this game get souldew's follower for you? (HeartGold/SoulSilver walk your Pokémon themselves) */
@@ -80,6 +89,8 @@ export function installWorld(host) {
     state: () => st?.debug() || null,
     /** diagnostics: trace(true) records every drawn picture's sprite positions, trace() hands them over (and clears) */
     trace: (on) => st?.trace?.(on) ?? null,
+    /** diagnostics (the DS, world-e2e --calibrate): the billboard foot and depth measured on your own sprite */
+    calibrate: () => st?.calibrate?.() ?? null,
     /** tests: the picture the overlay was drawn for (the native player's last one) */
     picture: () => host.picture?.() || null,
     stop: () => st?.stop(),
@@ -88,7 +99,7 @@ export function installWorld(host) {
   return api;
 }
 
-const UNSUPPORTED = (more = {}) => ({ t: null, setConfig() {}, partner() {}, gone() {}, emote() {}, onWatched() {}, input() {}, debug: () => ({ supported: false, ...more }), stop() {} });
+const UNSUPPORTED = (more = {}) => ({ t: null, why: more.why || 'game', setConfig() {}, partner() {}, gone() {}, emote() {}, onWatched() {}, input() {}, debug: () => ({ supported: false, ...more }), stop() {} });
 
 async function start(host, cfg) {
   if (host.system === 'nds') return (await import('/lib/worldds.mjs')).startDs(host, cfg);
@@ -106,8 +117,11 @@ async function start(host, cfg) {
   const title = rom && rom.length > 0xc0 ? String.fromCharCode(...rom.subarray(0xa0, 0xac)).replace(/\0+$/, '') : cfg.title || '';
   const entry = findEntry(addresses, { platform: 'gba', code, title });
   const t = worldTable(entry, rom ? rom[0xbc] : 0, code);
-  if (!t || !rom) return UNSUPPORTED({ code });
-  return world(host, t, rom, dex);
+  // (an entry matched by a header title of its own is a hack's – Pokémon Quetzal: "not for this hack")
+  if (!t || !rom) return UNSUPPORTED({ code, why: tableWhy({ system: 'gba', entry, code, hack: !!entry?.match?.headerTitle, known: worldCodes(addresses) }) });
+  // (a ROM this table was made for draws right away; any other with its header – another language, a hack on an
+  // expanded engine that kept FireRed's code, a randomized or patched copy – once the self-check passed)
+  return world(host, t, rom, dex, { trusted: romVerified(entry.world, crc32Hex(rom)) });
 }
 
 /**
@@ -126,18 +140,20 @@ async function startGb(host) {
   ]);
   const head = rom && rom.length > 0x150 ? identifyRom(rom.subarray(0, 0x200), host.system) : null;
   const found = head ? findEntry(addresses, { platform: head.system, code: head.code, title: head.title }) : null;
-  if (!found?.world || !rom) return UNSUPPORTED({ title: head?.title });
+  if (!found?.world || !rom) return UNSUPPORTED({ title: head?.title, why: 'game' });
   const anchor = found.gen === 1 ? { curMapAddr: found.world.curMapAddr } : { mapGroupAddr: found.world.mapGroupAddr };
   const shift = gbWramShift(rom, found, anchor);
   const entry = shift ? shiftEntry(found, shift) : found;
   const t0 = worldTable(entry);
   // (a hack keeps its graphics elsewhere: the tables are found again by their shape, or not used)
   const t = t0 && { ...t0, rom: gbRomTables(rom, t0), hack: !!shift };
-  if (!t) return UNSUPPORTED({ title: head.title });
-  return world(host, t, rom, null);
+  if (!t) return UNSUPPORTED({ title: head.title, why: 'game' });
+  // (the Game Boy headers say nothing of the language: a German Red reads as Red – only the dumps the table was made for
+  // draw right away, every other one – another language, a hack, a randomized copy – once the self-check passed)
+  return world(host, t, rom, null, { trusted: romVerified(found.world, crc32Hex(rom), { shifted: !!shift }) });
 }
 
-function world(host, t, rom, dex) {
+function world(host, t, rom, dex, { trusted = false } = {}) {
   const style = document.createElement('style');
   style.textContent = WORLD_CSS;
   document.head.append(style);
@@ -201,6 +217,11 @@ function world(host, t, rom, dex) {
   let raf = 0;
   let stopped = false;
   let inputBits = 0;
+  // the self-check (shared/worldcheck.mjs): a ROM the table wasn't verified with draws nothing, and sends nothing of you,
+  // before what souldew reads agrees with itself
+  const trust = new Trust({ trusted });
+  let checkAt = 0;
+  let checkLast = null;
   let lastSprite = null; // the local player's sprite as last drawn
   let near = 0; // partners on the picture
   let lastLocalGfx = null; // the local player's avatar (for the head line of their bubble)
@@ -453,8 +474,16 @@ function world(host, t, rom, dex) {
         cam: cam ? [cam.cx, cam.cy] : null, at: traced });
     }
   }
+  function check(t0) {
+    if (trust.trusted || t0 - checkAt < CHECK_MS) return;
+    checkAt = t0;
+    const v = gb ? gbCheck(t, mirror) : gbaCheck(t, mirror);
+    checkLast = v;
+    if (trust.feed(v)) host.post({ type: 'emu-world-status', ok: true, why: trust.why });
+  }
   function draw(now, fresh = false) {
     if (!(++ticks % 30)) rewatch();
+    check(performance.now());
     const read = reader();
     cam = readCamera(t, read, gb && watched?.before ? rangeReader(watched.ranges, watched.before) : null);
     partT = gate.at(now, fresh, cam?.cx, cam?.cy, cam?.map);
@@ -482,13 +511,13 @@ function world(host, t, rom, dex) {
     // the partners see us even while our switch is off (it says what *we* see)
     if (now - lastState >= STATE_MS - 4) { // (on the pictures' clock: every 4th picture)
       lastState = now;
-      sendState(read, cfg.enabled && drawable(t, cam, learner.cb2));
+      sendState(read, cfg.enabled && trust.ok && drawable(t, cam, learner.cb2));
     }
     const rect = placeLayer();
     // (Gold, Silver and Crystal run a script for 4–6 frames when a step ends here and there: the partners and the
     // followers blinked away each time – a script that runs on for more than 8 pictures holds the player, as before)
     if (fresh) scripted = cam?.scripted ? scripted + 1 : 0;
-    const can = drawable(t, cam?.scripted && scripted <= 8 ? { ...cam, locked: false } : cam, learner.cb2);
+    const can = trust.ok && drawable(t, cam?.scripted && scripted <= 8 ? { ...cam, locked: false } : cam, learner.cb2);
     const me = cam ? readPlayer(t, read, cam) : null;
     // the trails go on while nothing is drawn (a menu here): the followers are where they belong when it closes
     const list = [];
@@ -503,7 +532,7 @@ function world(host, t, rom, dex) {
       followTrail(slot, s0, conv ? `L${cam?.map}` : s0?.map);
     }
     // (Yellow's own Pikachu already walks behind you there: no second follower)
-    const own = cfg.follow && cfg.lead && me && !followerHidden(me) && !gbOwnFollows ? ownFollower.update(`L${cam.map}`, me.x, me.y, me.facing) : null;
+    const own = cfg.follow && cfg.lead && trust.ok && me && !followerHidden(me) && !gbOwnFollows ? ownFollower.update(`L${cam.map}`, me.x, me.y, me.facing) : null;
     if (!own) ownFollower.trail = [];
     ownLast = own;
     if (!rect || !active() || !host.ready()) {
@@ -705,7 +734,8 @@ function world(host, t, rom, dex) {
     if (me) lastLocalGfx = gfxFor(t, me.kind, me.gender);
     // the partners see us wherever we stand on the overworld – also while a menu or a message is open here
     // (not FR/LG's replay of your last steps after loading: those aren't where you are)
-    const onOverworld = !!me && !!cam && !cam.battle && !cam.replay && cam.fade < 16 && (t.overworldCb2 || learner.cb2 ? cam.cb2 === (t.overworldCb2 || learner.cb2) : true);
+    // (and only once the self-check passed: a table that doesn't fit this game would send the partners garbage)
+    const onOverworld = trust.ok && !!me && !!cam && !cam.battle && !cam.replay && cam.fade < 16 && (t.overworldCb2 || learner.cb2 ? cam.cb2 === (t.overworldCb2 || learner.cb2) : true);
     // (and the size of this map: a partner on the map north or west of it places us by it)
     const size = conns && cam && conns.map === cam.map ? [conns.w, conns.h] : null;
     // (Yellow's Pikachu walking behind you in the game: your partners see that one follow you, as you do)
@@ -741,7 +771,7 @@ function world(host, t, rom, dex) {
     const fresh = host.watchedNow?.();
     const read = watched && fresh && fresh.length === 4 + watched.total ? chainReaders(rangeReader(watched.ranges, fresh.subarray(4)), mirror) : reader();
     const c = readCamera(t, read);
-    if (ui.modal() || !cfg.enabled || !host.ready() || !drawable(t, c, learner.cb2)) return;
+    if (ui.modal() || !cfg.enabled || !trust.ok || !host.ready() || !drawable(t, c, learner.cb2)) return;
     const list = [...tracks].map(([slot, tr]) => {
       const s = tr.sample(now, conns ? (st) => inLocalFrame(conns, st, sizes.get(slot)) : null);
       return { slot, s, pos: s ? screenPos(t, c, s) : null };
@@ -817,7 +847,8 @@ function world(host, t, rom, dex) {
         bubbles.set(slot, { art: HAND_ART[hand], start: now, until: now + HAND_MS, lose: !!r.winner && r.winner !== slot });
       }
     },
-    canPresent: () => !stopped && cfg.enabled && !!cam && drawable(t, cam, learner.cb2),
+    canPresent: () => !stopped && cfg.enabled && trust.ok && !!cam && drawable(t, cam, learner.cb2),
+    status: () => ({ ok: true, why: trust.why }),
     onWatched(bytes) {
       // (bytes still on their way for the list before: another length – and a moved SaveBlock1 is checked by readCamera)
       if (!watched || !bytes || bytes.length !== 4 + watched.total) return;
@@ -865,7 +896,7 @@ function world(host, t, rom, dex) {
       const now = performance.now();
       const me0 = gb && cam ? readPlayer(t, reader(), cam) : null;
       return {
-        supported: true, game: t.id, enabled: cfg.enabled, follow: cfg.follow, lead: cfg.lead, cam, shown, drawable: drawable(t, cam, learner.cb2), learned: learner.cb2, perFrame: !!watched?.bytes,
+        supported: true, game: t.id, trust: { state: trust.state, trusted: trust.trusted, samples: trust.samples, last: checkLast }, enabled: cfg.enabled, follow: cfg.follow, lead: cfg.lead, cam, shown, drawable: drawable(t, cam, learner.cb2), learned: learner.cb2, perFrame: !!watched?.bytes,
         ...ui.debug(),
         bubbles: Object.fromEntries([...bubbles].filter(([, b]) => now < b.until).map(([slot, b]) => [slot, b.art])),
         local: cam ? readPlayer(t, reader(), cam) : null, sprite: lastSprite, icons: !!icons,

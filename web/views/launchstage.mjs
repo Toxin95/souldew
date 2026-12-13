@@ -17,7 +17,7 @@ import { loadScene, lookNow, sceneWrap, shellColor, CLEAR, playableLook, launchR
 import { placeLayout } from '../lib/handheld/geometry.mjs';
 import { coverOf } from './library.mjs';
 import { startTrace } from '../lib/handheld/launchtrace.mjs';
-import { warmAudio, afterHandover, settle, budgetFor } from '../lib/handheld/steady.mjs';
+import { warmAudio, afterHandover, settle, holdSettle, budgetFor } from '../lib/handheld/steady.mjs';
 
 /** The picture on the cartridge's label: the player's own cover first, then the catalog's (a hack: its base game). */
 export function insertCover(library, target, manifest) {
@@ -235,6 +235,7 @@ export function LaunchStage({ cfg, system, dsLayout, ctrLayout, frame, ready, co
       const geo = { w, h, f: final };
       let t0 = null; // the clock starts on the first frame that shows (not before render(0) below)
       let held = 0;
+      let resume = null; // the game came while the panel held: its first frames come in time before the push goes on
       const frames = [];
       let prev = 0;
       const tick = (now) => {
@@ -243,11 +244,15 @@ export function LaunchStage({ cfg, system, dsLayout, ctrLayout, frame, ready, co
         if (t0 === null) t0 = prev = now;
         let t = now - t0;
         let note = '';
-        if (t >= hold && !live.current.ready && held < 20000) { // the game isn't there yet: the lit panel holds
+        // the game isn't there yet: the lit panel holds – and once it is, a moment longer, until two frames in a row come
+        // in time (steady.mjs holdSettle: the game's first frames – its page, its picture, its sound starting – cost the
+        // frames right after them; the panel still holds then, so nothing visible waits)
+        const waiting = !live.current.ready || (held > 0 && !(resume ||= holdSettle(now)).step(now));
+        if (t >= hold && waiting && held < 20000) {
           held += now - prev;
           t0 += now - prev;
           t = hold;
-          note = 'hold';
+          note = live.current.ready ? 'hold settle' : 'hold';
         }
         frames.push(now - prev);
         prev = now;
@@ -258,7 +263,9 @@ export function LaunchStage({ cfg, system, dsLayout, ctrLayout, frame, ready, co
         const f2 = { x: r2.left - b2.left, y: r2.top - b2.top, w: r2.width, h: r2.height };
         if (Math.abs(f2.x - geo.f.x) + Math.abs(f2.y - geo.f.y) + Math.abs(f2.w - geo.f.w) + Math.abs(f2.h - geo.f.h) > 0.5) { geo.f = f2; scene.setFinal(f2); note += ' final'; }
         t = Math.min(T, t);
+        trace?.gpuStart(scene.renderer.getContext());
         scene.render(t);
+        trace?.gpuEnd(now);
         for (const a of anims) a.currentTime = t;
         if (trace) { // a shader built on this frame (renderer.info: the programs three.js holds)
           const np = scene.renderer.info.programs?.length || 0, nt = scene.renderer.info.memory?.textures || 0;

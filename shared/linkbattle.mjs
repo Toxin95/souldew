@@ -72,10 +72,8 @@ const GEN5_WINS = 13;
 const GEN5_LOSSES = 14;
 
 // The DS games by game code (US/EU English releases: the other languages keep their static data elsewhere). Each one's
-// link battles, wager and in-game save checked in a recorded session (docs/MULTIPLAYER.md › "Battle results and
-// wagers"). White 2 (IRDO) isn't one yet: its save data, money and records read right in a running White 2, but no link
-// battle of it was recorded – no results and no wagers until one is
-const NDS_GAMES = { CPUE: 'platinum', ADAE: 'dp', APAE: 'dp', IPKE: 'hgss', IPGE: 'hgss', IRBO: 'black', IRAO: 'white', IREO: 'black2' };
+// link battles, wager and in-game save checked in a session (docs/MULTIPLAYER.md › "Battle results and wagers")
+const NDS_GAMES = { CPUE: 'platinum', ADAE: 'dp', APAE: 'dp', IPKE: 'hgss', IPGE: 'hgss', IRBO: 'black', IRAO: 'white', IREO: 'black2', IRDO: 'white2' };
 
 /**
  * Per game: how its link battles end (`kind` 'events' – watched while the session runs; 'sram' / 'records' – counted
@@ -117,8 +115,9 @@ export const GAMES = {
   black: { gen: 5, kind: 'records', save: { at: 0x0221bbac }, records: 0x1da00, layout: 'gen5', trainerName: 0x19404, field: { addr: 0x021d0798, battle: [0x2100, 0x2101] }, money: { off: 0x21200 } },
   white: { gen: 5, kind: 'records', save: { at: 0x0221bbcc }, records: 0x1da00, layout: 'gen5', trainerName: 0x19404, field: { addr: 0x021d07b8, battle: [0x2100, 0x2101] }, money: { off: 0x21200 } },
   black2: { gen: 5, kind: 'records', save: { ptr: 0x02000024, add: 0x920 }, records: 0x1da00, layout: 'gen5', trainerName: 0x19404, field: { addr: 0x021b5138, battle: [0x2100, 0x2101] }, money: { off: 0x21100 } },
-  // White 2: kept for the cheats' money (checked live in a running White 2) – its link results and wagers stay off
-  // until a session is recorded: IRDO isn't in NDS_GAMES and wagerGame leaves it out
+  // White 2: Black 2's layout, behind the same main pointer; its battle flag 0x40 further on. Read in a running White 2
+  // (30 Nov 2026): its trainer, money (₽3,000 → ₽3,500 after Hugh's battle), records (24 up by one) and 0x2100 in that
+  // battle. A White 2 link battle itself wasn't run – the records 12/13/14 are Black 2's code
   white2: { gen: 5, kind: 'records', save: { ptr: 0x02000024, add: 0x920 }, records: 0x1da00, layout: 'gen5', trainerName: 0x19404, field: { addr: 0x021b5178, battle: [0x2100, 0x2101] }, money: { off: 0x21100 } },
 };
 
@@ -158,7 +157,7 @@ export function gameOfEntry(entry) {
  * Can a run of this catalog game (manifest.game.id) battle for a wager? The games above in the languages their
  * addresses are known for (Emerald DE and Gen 1/2 in other languages keep their memory elsewhere; Platinum: US only).
  */
-export const wagerGame = (id) => /^pokemon-(red|blue|yellow|gold|silver|crystal|ruby|sapphire|emerald|firered|leafgreen|diamond|pearl|platinum|heartgold|soulsilver|black|white|black-2)$/.test(String(id || ''))
+export const wagerGame = (id) => /^pokemon-(red|blue|yellow|gold|silver|crystal|ruby|sapphire|emerald|firered|leafgreen|diamond|pearl|platinum|heartgold|soulsilver|black|white|black-2|white-2)$/.test(String(id || ''))
   || /^pokemon-(ruby|sapphire|firered|leafgreen)-de$/.test(String(id || ''));
 
 /**
@@ -166,6 +165,13 @@ export const wagerGame = (id) => /^pokemon-(red|blue|yellow|gold|silver|crystal|
  * Europe or Germany, …): the English version of it can – the play view says so instead of leaving the wager out.
  */
 export const wagerNeedsEnglish = (id) => !wagerGame(id) && /-(eu|de|fr|es|it|jp)$/.test(String(id || '')) && wagerGame(String(id).replace(/-(eu|de|fr|es|it|jp)$/, ''));
+
+/**
+ * Why a game's link battles go without a wager when the run's rule allows one – null: they can have one. 'language'
+ * (the English version reads the money), 'game' (souldew doesn't read this game's money). The play view says it next
+ * to the Battle button instead of leaving the wager out silently.
+ */
+export const wagerWhy = (id) => (wagerGame(id) ? null : wagerNeedsEnglish(id) ? 'language' : 'game');
 
 /** The battle formats a link battle can be (picked in the game; the invite names it): per system and seats. */
 export function battleFormats(system, seats) {

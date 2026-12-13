@@ -25,7 +25,10 @@ export function itemText(gen, item, n = 1) {
   return n > 1 ? t('feed.itemCount', '{n} × {item}', { n, item: name }) : name;
 }
 
-/** Why a gift can't happen (or didn't), in words – `name`: the partner. */
+/**
+ * Why a gift can't happen (or didn't), in words – `name`: the partner. Any other answer ('write', a 3DS host's own
+ * reason) reads as "couldn't be changed"; Help › "Save diagnostics" keeps the real one (web/lib/together.mjs makeBag).
+ */
 export function giftWhyText(why, name) {
   return {
     off: t('gift.off', 'Gifts are off in this run’s rules.'),
@@ -42,6 +45,10 @@ export function giftWhyText(why, name) {
     game: t('gift.game', '{name} plays another version – this item may not exist in their game.', { name }),
     full: t('gift.full', '{name}’s bag has no room for it.', { name }),
     short: t('gift.short', 'That’s no longer in your bag.'),
+    missing: t('gift.short', 'That’s no longer in your bag.'),
+    max: t('gift.full', '{name}’s bag has no room for it.', { name }),
+    changed: t('gift.changed', 'The game changed the bag just then – nothing was given. Try again in a moment.'),
+    notFound: t('gift.notFound', 'souldew couldn’t find the bag in the game’s memory just then – nothing was given. Walk around for a moment and try again.'),
     declined: t('gift.declined', '{name} doesn’t want it right now.', { name }),
     refused: t('gift.refused', '{name} can’t take it right now.', { name }),
     expired: t('gift.expired', '{name} didn’t answer.', { name }),

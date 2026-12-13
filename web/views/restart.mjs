@@ -10,6 +10,7 @@ import { t } from '../lib/i18n.mjs';
 import { restartRun, mySlotIn } from '../lib/restart.mjs';
 import { api } from '../lib/api.mjs';
 import { ShareButton, HallOfFame } from './liveshare.mjs';
+import { BlameCard } from './modes.mjs';
 import { IntroSaveOption, useIntroSave } from './introsave.mjs';
 import { endEvent } from '../lib/liveshare.mjs';
 import { numberedName, baseName, newAttempt, restartPlan, RESTART_KEY, CLAIM_TTL } from '/shared/restart.mjs';
@@ -148,7 +149,7 @@ export function RestartModal({ r, rules, onClose }) {
  * ({ id, name, by, pack }). Joining imports the pack and opens the usual join page (own ROM, slot preselected).
  */
 export function RestartOffer({ offer, onClose }) {
-  const { navigate, setRunId, setMe, reloadStatus, doc, manifest, closeSession, me } = useApp();
+  const { navigate, setRunId, setMe, reloadStatus, doc, manifest, closeSession, me, route } = useApp();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   if (!offer) return null;
@@ -156,11 +157,15 @@ export function RestartOffer({ offer, onClose }) {
   // The running game belongs to the old run – close it first (asks when progress isn't saved in-game).
   const join = () => closeSession(doJoin);
   const doJoin = async () => {
+    // first, before anything waits: off the play page – the game just closed there would start again at once (the page
+    // starts the run's game), and that new game then blocked the switch to the new run with "Your game is still
+    // running" (#69)
+    if (route?.route === 'play') navigate('soullink', manifest?.id ? { run: manifest.id } : {});
     setBusy(true);
     setError(null);
     try {
-      const m = await api.post('/api/runs/import', { pack: offer.pack });
-      await reloadStatus();
+      const m = await within(api.post('/api/runs/import', { pack: offer.pack }), JOIN_WAIT_MS);
+      await within(reloadStatus(), JOIN_WAIT_MS);
       setRunId(m.id);
       // a new attempt keeps every player's slot – ours is the one we had in the old run (offer.slot: that run
       // wasn't the open one – the run list's "New attempt")
@@ -168,7 +173,8 @@ export function RestartOffer({ offer, onClose }) {
       onClose();
       navigate('soullink', { join: '' });
     } catch (e) {
-      setError(e.message);
+      // (never stuck: a reply that doesn't come ends the wait too – the buttons work again, the player can retry)
+      setError(e.code === 'timeout' ? t('restart.offerSlow', 'souldew didn’t answer in time. Try again – your old run is unchanged.') : e.message);
       setBusy(false);
     }
   };
@@ -182,11 +188,34 @@ export function RestartOffer({ offer, onClose }) {
   <//>`;
 }
 
+/** The longest joining a new attempt waits for this computer's server (importing the invite is quick). */
+export const JOIN_WAIT_MS = 30000;
+
+/** `p`, or an error with code 'timeout' after `ms`. */
+function within(p, ms) {
+  let timer = null;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error('timeout'), { code: 'timeout' })), ms);
+  });
+  return Promise.race([p, late]).finally(() => clearTimeout(timer));
+}
+
 /** The run ran out of lives (the lives rule): the last shared life, or one player's own last one. */
 function livesOverText(doc, manifest, status, me, who) {
   if (runMode(manifest) === 'nuzlocke') return t('over.livesSolo', 'The last life is gone – the Nuzlocke is over.');
   if (getLives(doc, manifest)?.pool !== 'player') return t('over.livesShared', 'The last life is gone – the run is over for everyone.');
   return status.by === me ? t('over.livesMine', 'You have no lives left – the run is over for everyone.') : t('over.livesOther', '{name} has no lives left – the run is over for everyone.', { name: who });
+}
+
+/** A challenge mode ended the run (shared/modes.mjs): the roulette's pick fell, a faint in a boss battle, the bomb. */
+function modeOverText(status, solo, me, who) {
+  const mine = status.by === me;
+  if (status.reason === 'roulette') return solo ? t('over.rouletteSolo', 'The roulette’s pick fell – the Nuzlocke is over.')
+    : mine ? t('over.rouletteMine', 'Your Pokémon was the roulette’s pick – the run is over for everyone.') : t('over.rouletteOther', '{name}’s Pokémon was the roulette’s pick – the run is over for everyone.', { name: who });
+  if (status.reason === 'boss') return solo ? t('over.bossSolo', 'A Pokémon fainted in a boss battle – sudden death, the Nuzlocke is over.')
+    : mine ? t('over.bossMine', 'Your Pokémon fainted in a boss battle – sudden death for everyone.') : t('over.bossOther', '{name}’s Pokémon fainted in a boss battle – sudden death for everyone.', { name: who });
+  return solo ? t('over.bombSolo', 'The bomb went off – the Nuzlocke is over.')
+    : mine ? t('over.bombMine', 'The bomb went off on your Pokémon – the run is over for everyone.') : t('over.bombOther', 'The bomb went off on {name}’s Pokémon – the run is over for everyone.', { name: who });
 }
 
 /**
@@ -211,6 +240,7 @@ export function RunOverNotice({ status, onClose }) {
     : n > 2 ? t('over.wonTextGroup', 'Champion beaten – congratulations to all of you!') : t('over.wonText', 'Champion beaten – congratulations to both of you!'))
     : !status.auto ? (status.by === me ? t('over.failedMine', 'You ended the run as failed.') : t('over.failedText', '{name} ended the run as failed.', { name: who }))
       : status.reason === 'lives' ? livesOverText(doc, manifest, status, me, who)
+      : ['roulette', 'boss', 'bomb'].includes(status.reason) ? modeOverText(status, solo, me, who)
       : solo ? (status.reason === 'deathless' ? t('over.deathlessSolo', 'A Pokémon died – in a deathless run that ends the Nuzlocke.')
         : t('over.blackoutSolo', 'Your team blacked out – the Nuzlocke is over.'))
         : status.by === me ? (n > 2 ? t('over.wipedMineGroup', 'Your team blacked out – the run is over for everyone.') : t('over.wipedMine', 'Your whole team is down – the SoulLink is over.'))
@@ -234,6 +264,7 @@ export function RunOverNotice({ status, onClose }) {
         st.bossesBeaten != null ? t('over.bosses', 'Bosses beaten: {n}', { n: st.bossesBeaten }) : null,
         killer ? t('over.deadliest', 'Deadliest opponent: {name} ({n}×)', { name: speciesName(killer.species), n: killer.kills }) : null,
       ].filter(Boolean).join(' · ')}</p>`}
+      ${!solo && n > 1 && html`<${BlameCard} />`}
       ${!won && html`<p class="small faint">${t('over.stopped', 'Tracking is stopped – nothing is recorded anymore until you start a new attempt or play on.')}</p>`}
       ${won && html`<${HallOfFame} status=${status} onLeave=${onClose} />`}
     </div>

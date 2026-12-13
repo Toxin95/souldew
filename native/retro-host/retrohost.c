@@ -12,8 +12,10 @@
 // Messages: native/common/protocol.h. This host sends VIDEO (the core's format: XRGB8888 as BGRA bytes, or RGB565),
 // AUDIO (fast-forward: sped up by the real speed, resampled to real time – ffaudio.h), STATE, LOG, EVENT ('loaded' |
 // 'error' | 'stateLoaded' | 'stats' {fps, speed, shown, frame, ffk, ffHoles} | 'stepped' {frame} | 'saved' {size} |
-// 'written' {addr, len, ok} | 'ffrate' {k} | 'audioRate' {sampleRate}), RAM, SRAM, WATCHED, DEPTH; it takes INPUT, SPEED, SAVE, LOAD, QUIT,
-// RESET, WRITE, FLUSH, SRAM, RESYNC, STEP, WATCH, DEPTH.
+// 'written' {addr, len, ok} | 'patched' {addr, len, ok} | 'ffrate' {k} | 'audioRate' {sampleRate}), RAM, SRAM, WATCHED, DEPTH; it takes
+// INPUT, SPEED, SAVE, LOAD, QUIT, RESET, WRITE, FLUSH, SRAM, RESYNC, STEP, WATCH, DEPTH, PATCH.
+// --patch ADDR:HEX (and PATCH): a few bytes of the game's code in the core's copy of the cartridge ROM – the hard level
+// cap (shared/live/hardcap.mjs); --patch is written after the game loaded, before its first frame.
 // Builds on macOS, Linux and Windows (../ctr-host/compat.h); scripts/build-native.mjs builds it.
 #include "libretro.h"
 
@@ -297,6 +299,50 @@ static uint8_t *mem_at(uint32_t addr, uint32_t len) {
   }
   return NULL;
 }
+/**
+ * The cartridge ROM at bus address `addr` in the core's copy of the game: a read-only descriptor of the memory map
+ * (RETRO_MEMDESC_CONST), never RAM. mGBA reads its code from that buffer as it runs (no JIT, no cache), so a change
+ * between two frames is what the next frame executes; a save state doesn't carry the ROM.
+ */
+static uint8_t *rom_at(uint32_t addr, uint32_t len) {
+  if (!len) return NULL;
+  for (unsigned i = 0; i < memmap_n; i++) {
+    const struct retro_memory_descriptor *d = &memmap[i];
+    if (!(d->flags & RETRO_MEMDESC_CONST) || !d->ptr || !d->len || addr < d->start || (uint64_t)addr + len > (uint64_t)d->start + d->len) continue;
+    return (uint8_t *)d->ptr + d->offset + (addr - d->start);
+  }
+  return NULL;
+}
+#define MAX_PATCH 16
+#define PATCH_BYTES 8
+static struct { uint32_t addr, len; uint8_t b[PATCH_BYTES]; } boot_patch[MAX_PATCH];
+static int boot_patch_n;
+/** `len` (1–8) bytes into the cartridge ROM; false (nothing written) outside it. */
+static bool rom_patch(uint32_t addr, const uint8_t *b, uint32_t len) {
+  if (!len || len > PATCH_BYTES) return false;
+  uint8_t *p = rom_at(addr, len);
+  if (!p) return false;
+  memcpy(p, b, len);
+  return true;
+}
+/** --patch ADDR:HEX (ADDR as strtoul reads it, HEX two digits per byte). */
+static void patch_add_arg(const char *v) {
+  char *end = NULL;
+  const unsigned long a = strtoul(v, &end, 0);
+  if (!end || *end != ':' || boot_patch_n >= MAX_PATCH) return;
+  const char *h = end + 1;
+  const size_t n = strlen(h);
+  if (!n || n % 2 || n / 2 > PATCH_BYTES) return;
+  for (size_t i = 0; i < n / 2; i++) {
+    unsigned x;
+    if (sscanf(h + 2 * i, "%2x", &x) != 1) return;
+    boot_patch[boot_patch_n].b[i] = (uint8_t)x;
+  }
+  boot_patch[boot_patch_n].addr = (uint32_t)a;
+  boot_patch[boot_patch_n].len = (uint32_t)(n / 2);
+  boot_patch_n++;
+}
+
 /** The memory map, else (the first region) the core's system RAM. */
 static uint8_t *locate(int index, uint32_t addr, uint32_t len, void *ctx) {
   (void)ctx;
@@ -429,6 +475,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(k, "--speed")) opt_bench_speed = atof(v);
     else if (!strcmp(k, "--dump")) opt_dump = v;
     else if (!strcmp(k, "--ram")) ram_add_arg(&rs, v);
+    else if (!strcmp(k, "--patch")) patch_add_arg(v);
     else if (!strcmp(k, "--option") && options_n < MAX_OPTIONS) {
       const char *eq = strchr(v, '=');
       if (eq && eq > v) {
@@ -490,6 +537,9 @@ int main(int argc, char **argv) {
     info.data = rom_data;
   }
   if (!core.load_game(&info)) host_die("the core couldn't load the game");
+  int patched = 0; // --patch: before the first frame (the game never runs a frame without it)
+  for (int i = 0; i < boot_patch_n; i++) patched += rom_patch(boot_patch[i].addr, boot_patch[i].b, boot_patch[i].len);
+  if (patched != boot_patch_n) host_log("%d of %d ROM patches written", patched, boot_patch_n);
   if (core.set_controller_port_device) core.set_controller_port_device(0, RETRO_DEVICE_JOYPAD);
   load_sram();
   int state_ok = -1; // --state: -1 none, 0 not loadable (the game starts from its battery save), 1 loaded
@@ -526,8 +576,8 @@ int main(int argc, char **argv) {
     ram_regions_json(&rs, regions, sizeof regions);
     host_json_escape(name, sizeof name, sys.library_name ? sys.library_name : "?");
     host_json_escape(ver, sizeof ver, sys.library_version ? sys.library_version : "?");
-    host_event("{\"event\":\"loaded\",\"core\":\"%s\",\"version\":\"%s\",\"width\":%u,\"height\":%u,\"fps\":%.4f,\"sampleRate\":%.1f,\"ram\":[%s],\"saveSize\":%zu,\"stateSize\":%zu,\"state\":%s}",
-               name, ver, av.geometry.base_width, av.geometry.base_height, fps, av.timing.sample_rate, regions, sn, core.serialize_size(), state_ok < 0 ? "null" : state_ok ? "true" : "false");
+    host_event("{\"event\":\"loaded\",\"core\":\"%s\",\"version\":\"%s\",\"width\":%u,\"height\":%u,\"fps\":%.4f,\"sampleRate\":%.1f,\"ram\":[%s],\"saveSize\":%zu,\"stateSize\":%zu,\"state\":%s,\"patched\":%d}",
+               name, ver, av.geometry.base_width, av.geometry.base_height, fps, av.timing.sample_rate, regions, sn, core.serialize_size(), state_ok < 0 ? "null" : state_ok ? "true" : "false", patched);
   }
 
   if (opt_bench) {
@@ -604,6 +654,14 @@ int main(int argc, char **argv) {
             const bool ok = ram_write(&rs, a, c->p + 4, c->len - 4);
             host_event("{\"event\":\"written\",\"addr\":%u,\"len\":%u,\"ok\":%s}", a, c->len - 4, ok ? "true" : "false");
             wrote = true;
+          }
+          break;
+        case CMD_PATCH:
+          if (c->len > 4 && c->len <= 4 + PATCH_BYTES) {
+            uint32_t a;
+            memcpy(&a, c->p, 4);
+            const bool ok = rom_patch(a, c->p + 4, c->len - 4);
+            host_event("{\"event\":\"patched\",\"addr\":%u,\"len\":%u,\"ok\":%s}", a, c->len - 4, ok ? "true" : "false");
           }
           break;
         case CMD_FLUSH: check_sram(true); break;

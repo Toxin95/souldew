@@ -71,6 +71,7 @@ function yellowRom() {
   rom.set([0xce, 0xed, 0x66, 0x66, 0xcc, 0x0d, 0x00, 0x0b], 0x104);
   rom.set([...'POKEMON YELLOW'].map((c) => c.charCodeAt(0)), 0x134);
   rom[0x143] = 0x80;
+  rom[0x14a] = 1; // (the region: not Japan – a Japanese cart is never read with the English entry, parse.mjs findGbEntry)
   const pointers = 0x3f * 0x4000 + 0x1f2;
   const banks = 0x3f * 0x4000 + 0x3e4;
   for (let i = 0; i < 249; i++) {

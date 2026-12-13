@@ -64,7 +64,9 @@ const RED = {
     { do: 'mash', keys: [['UP'], ['UP'], ['DOWN'], ['DOWN']], hold: 16, every: 4, max: 12000, until: 'battle', note: 'tall grass' },
     { do: 'mash', keys: [['B']], max: 400 },
     { do: 'check', name: 'wild' },
-    { do: 'mash', keys: [['B'], ['B'], ['DOWN'], ['A'], ['A'], ['A']], every: 30, max: 15000, until: 'party>=2', note: 'ITEM → Poké Ball' },
+    // (START: a caught Pokémon's nickname screen is finished instead of typed into – the A presses answer "Yes" to the
+    // nickname question whenever the throw lands on another frame, as it does on mGBA)
+    { do: 'mash', keys: [['B'], ['B'], ['DOWN'], ['A'], ['A'], ['A'], ['START']], every: 30, max: 15000, until: 'party>=2', note: 'ITEM → Poké Ball' },
     { do: 'mash', keys: [['B']], max: 1500 },
     { do: 'check', name: 'caught' },
   ],

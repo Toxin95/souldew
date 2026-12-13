@@ -14,15 +14,17 @@
 // Older apps read the pack as before (they ignore `host`/`hostKey` and the two extra fields in the rules): no new pack
 // format.
 import { ALL_SLOTS, runMode } from './slots.mjs';
-import { DEFAULT_RULES, NEW_RUN_RULES } from './rules.mjs';
+import { DEFAULT_RULES, NEW_RUN_RULES, MODE_DEFAULTS } from './rules.mjs';
 
 /** The doc key that announces the run's host: { slot, key } (runs from before 2.8.2 learn the key from it). */
 export const HOST_DOC_KEY = 'run:host';
 
 /** Every rule of a SoulLink – what the host sets in the wizard and on the board (all of them in the shared `rules`). */
-export const SOULLINK_RULE_KEYS = ['typeClause', 'dupes', 'missedDupes', 'failKillsPair', 'shinyClause', 'gifts', 'levelCaps', 'cheats', 'cheatSet',
+export const SOULLINK_RULE_KEYS = ['typeClause', 'dupes', 'missedDupes', 'failKillsPair', 'shinyClause', 'gifts', 'levelCaps', 'hardCap', 'cheats', 'cheatSet',
   'lives', 'livesPool', 'typeHelp', 'autoAssign', 'autoDeath', 'startAtBalls', 'linkTrades', 'linkBattles', 'linkBattleDeaths',
-  'linkWagers', 'linkWagerCap', 'itemGifts', 'raids', 'raidDeaths', 'saveImports'];
+  'linkWagers', 'linkWagerCap', 'itemGifts', 'raids', 'raidDeaths', 'saveImports', 'clock',
+  // the challenge modes (3.1, shared/modes.mjs)
+  ...Object.keys(MODE_DEFAULTS)];
 
 /** A new SoulLink's rules (the wizard's start): the defaults of every rule – a new run's where they differ (NEW_RUN_RULES). */
 export const soulLinkDefaults = () => Object.fromEntries(SOULLINK_RULE_KEYS.map((k) => [k, k in NEW_RUN_RULES ? NEW_RUN_RULES[k] : DEFAULT_RULES[k]]));
@@ -77,6 +79,16 @@ export function rulesPayload(runId, value) {
   return `souldew-rules@1\n${runId}\n${canonical(rest)}`;
 }
 
+/**
+ * What the host signs for a random draw of the challenge modes (shared/modes.mjs: `draw:roulette`, `draw:bomb`,
+ * `draw:types`, `draw:link:<area>`): the run, the doc key and the value with its `rev` (no `sig`). Signed like the
+ * rules – only the host's computer can write a draw the others take.
+ */
+export function drawPayload(runId, key, value) {
+  const { sig, ...rest } = value || {}; // eslint-disable-line no-unused-vars
+  return `souldew-draw@1\n${runId}\n${key}\n${canonical(rest)}`;
+}
+
 /** Has the stored value the host's signature for doc timestamp `t` (the shape only – verifyHostRules checks it)? */
 export function signedFor(value, t) {
   return !!value && typeof value === 'object' && !Array.isArray(value) && typeof value.sig === 'string' && /^[A-Za-z0-9_-]{86}$/.test(value.sig)
@@ -94,6 +106,16 @@ const fromB64url = (s) => {
  */
 export async function verifyHostRules(runId, key, value, t) {
   if (!isHostKey(key) || !signedFor(value, t)) return false;
+  return verifySig(key, value.sig, rulesPayload(runId, value));
+}
+
+/** Did the host of run `runId` write the draw `value` under doc key `docKey` at doc timestamp `t`? (see verifyHostRules) */
+export async function verifyHostDraw(runId, key, docKey, value, t) {
+  if (!isHostKey(key) || !signedFor(value, t)) return false;
+  return verifySig(key, value.sig, drawPayload(runId, docKey, value));
+}
+
+async function verifySig(key, sig, payload) {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) return null;
   let pub;
@@ -103,7 +125,7 @@ export async function verifyHostRules(runId, key, value, t) {
     return null; // no Ed25519 in this browser
   }
   try {
-    return await subtle.verify({ name: 'Ed25519' }, pub, fromB64url(value.sig), new TextEncoder().encode(rulesPayload(runId, value)));
+    return await subtle.verify({ name: 'Ed25519' }, pub, fromB64url(sig), new TextEncoder().encode(payload));
   } catch {
     return false;
   }

@@ -8,8 +8,9 @@ Packages (all exact 4.2.3, the current stable; 4.3.x is pre-release and NOT used
   @emulatorjs/core-desmume2015  4.2.3   GPL-2.0+   https://github.com/EmulatorJS/desmume2015    (core build 2.0.2)
   @emulatorjs/core-desmume      4.2.3   GPL-2.0+   https://github.com/EmulatorJS/desmume        (core build 2.0.2)
   @emulatorjs/core-mgba         4.2.3   MPL-2.0    https://github.com/EmulatorJS/mgba           (core build 2.0.2)
-  @emulatorjs/core-gambatte     4.2.3   GPL-2.0    https://github.com/EmulatorJS/gambatte-libretro (core build 2.0.2)
   Cores also statically link the EmulatorJS RetroArch fork (GPL-3.0).
+  Removed in souldew 3.0.2: @emulatorjs/core-gambatte (GPL-2.0-only – can't be combined with the GPL-3.0 RetroArch
+  inside the core; GB/GBC run on the mgba core since).
   compression/extract7z.js, extractzip.js (Emscripten builds of 7-Zip/zip, shipped by EmulatorJS),
   compression/libunrar.js/.wasm (RARLab unrar license, https://github.com/tnikolai2/libunrar-js).
   License texts: licenses/ (desmume/desmume2015 packages ship no license file; DeSmuME is GPL-2.0-or-later).
@@ -30,10 +31,10 @@ Layout (what data/loader.js expects; point EJS_pathtodata at this folder)
 Core file variants (selected in emulator.js downloadGameCore(), src/emulator.js:593-605)
   <core>-wasm.data                 default: WebGL2 build, single-threaded
   <core>-legacy-wasm.data          WebGL1 build. Chosen when WebGL2 is missing OR the core's report has no
-                                   defaultWebGL2:true -> mgba and gambatte ALWAYS load "-legacy" by default.
+                                   defaultWebGL2:true -> mgba ALWAYS loads "-legacy" by default.
   <core>-thread-wasm.data          pthreads build; chosen only if EJS_threads=true AND SharedArrayBuffer
                                    exists (page must be crossOriginIsolated: COOP same-origin + COEP require-corp)
   <core>-thread-legacy-wasm.data   both of the above
-  None of melonds/desmume/desmume2015/mgba/gambatte requires threads (only ppsspp and dosbox_pure do).
+  None of melonds/desmume/desmume2015/mgba requires threads (only ppsspp and dosbox_pure do).
 
-Sizes: cores ~1.0-1.25 MB each (20 files, ~21 MB), everything else ~2 MB.
+Sizes: cores ~1.0-1.25 MB each (16 files, ~17 MB), everything else ~2 MB.

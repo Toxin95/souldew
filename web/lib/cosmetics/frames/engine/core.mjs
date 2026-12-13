@@ -3,8 +3,11 @@
 // It reuses the banner engine's primitives read-only (hashing, noise, the 4×4 Bayer dither, colour maths):
 //   ../../banners/engine/core.mjs  – nothing in banners/ is modified.
 //
-// A FRAME is a recipe (palette + ordered layers, plain data plus the odd small paint function). compileFrame(recipe,
-// {N, O}) turns it into an indexed pixel scene for ONE avatar size:
+// A FRAME is a recipe (palette + ordered layers, plain data plus the odd small paint function). A pack's recipes also come
+// BAKED (frames/bake.mjs): every layer that carries code replaced, offline, by a 'baked' layer – what that code drew, per
+// avatar size and animation frame – so a client that may not run downloaded code (the iPhone app) draws the very same
+// pixels from plain data.
+// compileFrame(recipe, {N, O}) turns it into an indexed pixel scene for ONE avatar size:
 //   N = the avatar box in native pixels (always even, so the box has a true centre line),
 //   O = the overhang on every side (the frame may draw that far outside the avatar box – never further),
 //   G = N + 2·O = the canvas.
@@ -169,6 +172,10 @@ export function compileFrame(recipe, opts = {}) {
     },
   };
   const introKind = (recipe.intro && recipe.intro.kind) || 'trace';
+  // a baked recipe (frames/bake.mjs) draws time on its frame grid: frame f = ⌊t·fps⌋ mod F at t = f / fps, the times its
+  // code layers were evaluated at; the still time keeps its own frame. ctx.frame tells the 'baked' layers which one.
+  const bake = recipe.baked || null;
+  ctx.frame = 0;
   function revKey(i) {
     if (introKind === 'grow') return Math.min(1, Math.max(0, (geo.sd[i] + 3) / (O + 4)));
     const s = geo.S[i]; return Math.min(s, 1 - s) * 2;   // 0 at the top centre → 1 at the bottom centre, both sides
@@ -203,6 +210,7 @@ export function compileFrame(recipe, opts = {}) {
       }
       return fb;
     }
+    if (bake) { const q = bakedTime(bake, t, scene.still); t = q.t; ctx.frame = q.f; }
     for (const f of fx) f.draw(fb, t);
     return fb;
   };
@@ -212,11 +220,23 @@ export function compileFrame(recipe, opts = {}) {
     return changed;
   };
   scene.colours = names.length;
+  scene.bitmaps = { base, rev, role }; // the static picture, its intro keys and roles (the baker's proof compares them)
   return scene;
 }
 
+/**
+ * The time a baked recipe draws at t: { t, f } – f the frame index (0 … frames-1, or -1: the still frame, used only when
+ * the still time is off the frame grid) and t the time that frame was baked at. bake = { fps, frames }.
+ */
+export function bakedTime(bake, t, still = 0) {
+  const fps = bake.fps, F = bake.frames;
+  if (t === still && bake.still) return { t, f: -1 };
+  const f = ((Math.floor(t * fps + 1e-7) % F) + F) % F;
+  return { t: f / fps, f };
+}
+
 /** default small variant: the recipe's own ring layer squeezed to 2 px + its declared mark */
-function autoSmall(recipe) {
+export function autoSmall(recipe) {
   const ring = recipe.layers.find(l => l[0] === 'ring');
   const p = ring ? ring[1] : { ramp: Object.keys(recipe.pal).slice(0, 3) };
   return { layers: [['ring', { ...p, d0: -1, d1: 1, dither: 0, studs: 0 }]] };

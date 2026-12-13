@@ -38,4 +38,8 @@ test('tips: the melonDS app for DS games, the graphics backend where there is a 
   assert.deepEqual(slowTips({ system: 'nds', backends: ['auto', 'gl'], native: true }), ['power']);
   assert.deepEqual(slowTips({ system: 'nds', backends: ['auto'], nativeOff: true }), ['native', 'power']);
   assert.deepEqual(slowTips({ system: 'gba', backends: ['auto', 'gl'], nativeOff: true }), ['native', 'graphics', 'power']);
+  // a 3DS game in souldew's own 3DS player: the Azahar app first (OpenGL where Vulkan fails – #97, #98); the graphics
+  // backend doesn't draw the 3DS game
+  assert.deepEqual(slowTips({ system: '3ds', backends: ['auto', 'd3d11', 'vulkan', 'gl'] }), ['azahar', 'power']);
+  assert.deepEqual(slowTips({ system: '3ds', backends: ['auto'], native: true }), ['azahar', 'power']);
 });

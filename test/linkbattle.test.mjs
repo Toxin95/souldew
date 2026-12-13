@@ -150,15 +150,14 @@ test('games: the seat\'s game from its cartridge header (and the live tracker\'s
   }
   assert.equal(L.gameOfEntry({ id: 'soulsilver_us' }), 'hgss');
   assert.equal(L.gameOfEntry({ id: 'pearl_us' }), 'dp');
-  for (const [code, game] of [['IRBO', 'black'], ['IRAO', 'white'], ['IREO', 'black2'], ['IRDO', null], ['IRBD', null]]) {
+  for (const [code, game] of [['IRBO', 'black'], ['IRAO', 'white'], ['IREO', 'black2'], ['IRDO', 'white2'], ['IRBD', null], ['IRDD', null]]) {
     nds.set([...code].map((c) => c.charCodeAt(0)), 0x0c);
     assert.equal(L.gameOf('nds', nds), game, code);
   }
-  // (White 2: no link battle of it recorded yet – no results and no wagers until one is; its money table stays for the
-  // cheats, checked live in a running White 2)
+  // (White 2: results and wagers like Black 2 – the English release; the German one keeps its memory elsewhere)
   assert.equal(L.gameOfEntry({ id: 'white2_us' }), 'white2');
   assert.equal(L.gameOfEntry({ id: 'white_us' }), 'white');
-  assert.ok(!L.wagerGame('pokemon-white-2') && L.wagerGame('pokemon-white') && L.GAMES.white2.money);
+  assert.ok(L.wagerGame('pokemon-white-2') && L.wagerGame('pokemon-white') && !L.wagerGame('pokemon-white-2-de') && L.GAMES.white2.money);
   assert.equal(L.gameOfEntry({ id: 'emerald_us' }), 'emerald');
   assert.equal(L.gameOfEntry({ id: 'crystal_us', wram: { delta: 11 } }), null, 'a hack whose RAM moved');
   assert.equal(L.gameOfEntry({ id: 'heartgold_us~IPKD', scanOnly: true }), null);
@@ -289,6 +288,16 @@ test('outcome, Gen 5: the trainer card records (12 battles, 13 wins, 14 losses) 
   assert.equal(await L.totals('black2', { read: b2.read }), null, 'no trainer yet');
   b2.put(0x0221e1a0 + 0x920 + 0x19404, [0x42, 0x00]);
   assert.deepEqual(await L.totals('black2', { read: b2.read }), { w: 0, l: 0, d: 0 });
+  // White 2: the same layout behind the same pointer; its battle flag 0x40 after Black 2's
+  const w2 = bus({ 0x02000024: le32(0x0221e1a0), [0x0221e1a0 + 0x920 + 0x1da00]: records5(before) });
+  assert.equal(await L.totals('white2', { read: w2.read }), null, 'no trainer yet');
+  w2.put(0x0221e1a0 + 0x920 + 0x19404, [0x42, 0x00]);
+  const w2a = await L.totals('white2', { read: w2.read });
+  w2.put(0x0221e1a0 + 0x920 + 0x1da00, records5(lost, 0x13572468));
+  assert.deepEqual(L.countsBetween(w2a, await L.totals('white2', { read: w2.read })), { w: 0, l: 1, d: 0 });
+  // (as read in a running White 2: 0x2100 in Hugh's battle, 0xFAE3 at the lookout and in the Pokémon Center)
+  assert.equal(await L.fieldIdle('white2', bus({ 0x02000024: le32(0x0221e1a0), 0x021b5178: [0x00, 0x21] }).read), false, 'in a battle');
+  assert.equal(await L.fieldIdle('white2', bus({ 0x02000024: le32(0x0221e1a0), 0x021b5178: [0xe3, 0xfa] }).read), true);
   // the overworld: anything but the battle flag's battle values
   assert.equal(await L.fieldIdle('black', bus({ 0x021d0798: [0x00, 0x28], [base + 0x19404]: [0x41, 0x00] }).read), true);
   assert.equal(await L.fieldIdle('black', bus({ 0x021d0798: [0x00, 0x21], [base + 0x19404]: [0x41, 0x00] }).read), false);
@@ -569,5 +578,7 @@ test('wagers in other languages: the English version can – said instead of lef
     assert.equal(wagerNeedsEnglish(id), true, id);
   }
   // a language whose addresses are known, a game without wagers at all, the English one: nothing to say
-  for (const id of ['pokemon-ruby-de', 'pokemon-platinum', 'pokemon-x', 'pokemon-omega-ruby', 'pokemon-white-2-de']) assert.equal(wagerNeedsEnglish(id), false, id);
+  for (const id of ['pokemon-ruby-de', 'pokemon-platinum', 'pokemon-x', 'pokemon-omega-ruby']) assert.equal(wagerNeedsEnglish(id), false, id);
+  // (a German White 2: the English one battles for money – like Black 2)
+  for (const id of ['pokemon-black-2-de', 'pokemon-white-2-de']) assert.equal(wagerNeedsEnglish(id), true, id);
 });

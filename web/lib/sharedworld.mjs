@@ -12,12 +12,13 @@
 import { html } from '/vendor/htm-preact.mjs';
 import { packState, packExt, changed, SEND, EMOTES, EMOTE_LIMIT, RateLimit } from '/shared/world.mjs';
 import { t } from './i18n.mjs';
+import { WORLD_SYSTEMS } from '/shared/worldwhy.mjs';
 
 const GONE_MS = 5000; // a partner silent this long is gone from the overlay
 
 /** Systems with a Shared World so far (Gen 1/2 on the Game Boy, Gen 3 on the GBA, Gen 4 on the DS; the player page checks
- * the game itself). */
-export const WORLD_SYSTEMS = ['gb', 'gbc', 'gba', 'nds'];
+ * the game itself) – shared/worldwhy.mjs. */
+export { WORLD_SYSTEMS };
 
 /** The per-run "Show partners in my game" switch (this computer only, default on). */
 export const worldPrefKey = (runId) => `sl-world-${runId}`;
@@ -124,9 +125,10 @@ export class SharedWorld {
     const win = this.frame()?.contentWindow;
     if (!w || !win || this.configured.has(win)) return;
     this.configured.add(win);
-    // (true once the player page found this game's tables – the switch shows only then)
+    // (true once the player page found this game's tables; else – and while its self-check runs or failed – why: the
+    // switch is greyed with the reason then, never left out – shared/worldwhy.mjs)
     Promise.resolve(w.config({ me: this.me, players: this.players, enabled: this.enabled, actions: this.actions, labels: this.labels(), lead: this.lead, follow: this.follow }))
-      .then((ok) => this.onSupported(!!ok, { follow: w.ownFollower?.() !== false }), () => this.onSupported(false, {}));
+      .then((ok) => this.onSupported(!!ok, { follow: w.ownFollower?.() !== false, why: w.status?.()?.why ?? (ok ? null : 'game') }), () => this.onSupported(false, { why: 'game' }));
     if (this.togetherData) w.together?.(this.togetherData);
   }
 
@@ -174,6 +176,9 @@ export class SharedWorld {
       this._send(d.st, Number.isFinite(d.age) ? Math.max(0, Math.min(200, d.age)) : 0);
       const n = Number(d.near) || 0;
       if (n !== this.near) this.onNear((this.near = n));
+    } else if (d?.type === 'emu-world-status') {
+      // (the page's self-check passed or failed – shared/worldcheck.mjs)
+      this.onSupported(d.ok !== false, { follow: this.world?.ownFollower?.() !== false, why: typeof d.why === 'string' ? d.why : null });
     } else if (d?.type === 'emu-world-act' && typeof d.slot === 'string') {
       if (d.act === 'wave' || d.act === 'emote') this.emote(d.act === 'wave' ? 'wave' : d.emote);
       else if (d.act === 'trade' || d.act === 'battle' || d.act === 'gift' || d.act === 'watch') this.onAction(d.act, d.slot);
@@ -300,18 +305,45 @@ export class SharedWorld {
 }
 
 /** The switches in the play view's side panel: "Show partners in my game" and "Show my Pokémon following me". */
-export function WorldToggle({ on, onChange, live, follow = null, onFollow = null }) {
-  return html`<label class="world-toggle" title=${t('world.toggleHint2', 'Your partners walk in your game when you’re on the same map or next door, with the Pokémon at the front of their team. Walk up to them and press A to trade, battle, wave or play rock-paper-scissors.')}>
-    <input type="checkbox" checked=${on} onChange=${(e) => onChange(e.currentTarget.checked)} />
+/**
+ * "Show partners in my game". Never left out in a run with partners: `why` (a reason's words, worldWhyText) greys it
+ * and says why underneath; `note` is said next to it without greying it (the self-check still running).
+ */
+export function WorldToggle({ on, onChange, live, follow = null, onFollow = null, why = '', note = '' }) {
+  const off = !!why;
+  return html`<label class=${`world-toggle ${off ? 'is-off' : ''}`} title=${why || t('world.toggleHint2', 'Your partners walk in your game when you’re on the same map or next door, with the Pokémon at the front of their team. Walk up to them and press A to trade, battle, wave or play rock-paper-scissors.')}>
+    <input type="checkbox" checked=${on && !off} disabled=${off} onChange=${(e) => onChange(e.currentTarget.checked)} aria-describedby=${off ? 'world-why' : undefined} />
     <span class="world-switch" aria-hidden="true"></span>
     <span class="tiny">${t('world.toggle', 'Show partners in my game')}</span>
-    ${on && live > 0 && html`<span class="tiny faint">· ${t('world.nearby', '{n} here', { n: live })}</span>`}
+    ${!off && on && live > 0 && html`<span class="tiny faint">· ${t('world.nearby', '{n} here', { n: live })}</span>`}
+    ${!off && on && note && html`<span class="tiny faint">· ${note}</span>`}
   </label>
+  ${off && html`<span class="tiny muted world-why" id="world-why">${why}</span>`}
   ${onFollow && html`<label class="world-toggle" title=${t('world.followHint', 'The first Pokémon of your team that can fight walks behind you – only on this computer. Your partners see it either way. It walks through people and doors like the partners do.')}>
     <input type="checkbox" checked=${follow} onChange=${(e) => onFollow(e.currentTarget.checked)} />
     <span class="world-switch" aria-hidden="true"></span>
     <span class="tiny">${t('world.follow', 'Show my Pokémon following me')}</span>
   </label>`}`;
+}
+
+/**
+ * A reason of shared/worldwhy.mjs in words. `names`: the partners it is about (one name, or "your partners").
+ */
+export function worldWhyText(why, names = []) {
+  const one = names.length === 1 ? names[0] : '';
+  return {
+    ctr: t('world.whyCtr', 'Not in the 3DS games yet.'),
+    gen5: t('world.whyGen5', 'Not in the Gen 5 games yet (Black, White, Black 2, White 2).'),
+    game: t('world.whyGame', 'Not available for this game yet.'),
+    language: t('world.whyLanguage', 'Needs the English (US) version of this game – other languages keep their memory elsewhere.'),
+    hack: t('world.whyHack', 'Not available for this ROM hack.'),
+    browser: t('world.whyBrowser', 'Needs the fast player (Settings › Play).'),
+    sprites: t('world.whySprites', 'The overworld sprites of this game file weren’t found.'),
+    unsafe: t('world.whyUnsafe', 'Unsure: souldew couldn’t confirm where you stand in this game, so it draws nobody rather than in the wrong place.'),
+    link: t('world.whyLink', 'A trade or battle is running right now.'),
+    otherGame: one ? t('world.whyOtherGame', '{name} plays another game (other maps).', { name: one }) : t('world.whyOtherGames', 'Your partners play other games (other maps).'),
+    offline: one ? t('world.whyOffline', '{name} is offline.', { name: one }) : t('world.whyOfflineAll', 'Your partners are offline.'),
+  }[why] || '';
 }
 
 /** The words of the rock-paper-scissors picker and card (one place: the overlay gets them as labels). */

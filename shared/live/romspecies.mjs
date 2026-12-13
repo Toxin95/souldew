@@ -9,15 +9,20 @@
 // their RAM layout isn't the vanilla one either, so the live reader finds the party by searching for it and the map
 // through SaveBlock1 (shared/live/parse.mjs, location.mjs, web/views/play.mjs) – or says the hack isn't supported.
 
-import { hasMega, megaXY } from '../forms.mjs';
+import { hasMega, megaXY, hasAlola, formTypes } from '../forms.mjs';
+import { byteTable } from './charmap.mjs';
+import { listNdsFiles, ndsFile, parseNarc } from '../nds.mjs';
+import { gen5Messages } from './romloc.mjs';
+import { baseCodeOf } from '../hackprofiles.mjs';
 
 /** Gen 3 text → string (null when a byte isn't a character of the table). */
 function decode(rom, o, n, table) {
+  const tb = byteTable(table);
   let s = '';
   for (let k = 0; k < n; k++) {
     const c = rom[o + k];
     if (c === 0xff) return s;
-    const ch = table[c.toString(16).toUpperCase().padStart(2, '0')];
+    const ch = tb[c];
     if (ch === undefined || ch.length !== 1) return null;
     s += ch;
   }
@@ -233,6 +238,75 @@ export function romSpecies(rom, opts = {}) {
 }
 
 /**
+ * Species data of a Gen 5 ROM (Black, White, Black 2, White 2 – and a hack with a game code of its own that is one of
+ * them: shared/hackprofiles.mjs). The retail games keep the National Dex number in the Pokémon's data, 1–649; a hack
+ * that added the later Pokémon (Boundless Black 2: 1,025 of them, 710–1085 in an order of its own) numbers those its own
+ * way – read here by the names in the ROM's species text, never by number. The text bank is the one in a/0/0/2 whose
+ * names 1–649 are the National Dex's (Black 2: bank 90 – 687 entries, the ones after 649 Egg, Bad Egg and placeholders).
+ * `opts` = { dexNames, dexNamesOther } as for romSpecies. → { gen: 5, engine: 'vanilla' | 'expanded', count, changed,
+ * map?, unknown?, source } (`map` only when a number past 649 names a Pokémon) or null. Never throws.
+ */
+export function gen5Species(rom, opts = {}) {
+  try {
+    if (!rom || rom.length < 0x200) return null;
+    const code = baseCodeOf(String.fromCharCode(...rom.subarray(0x0c, 0x10))).slice(0, 3);
+    if (!/^IR[ABDE]$/.test(code)) return null;
+    const dex = opts.dexNames || [];
+    if (dex.length < 650) return null;
+    const files = listNdsFiles(rom);
+    const narc = ndsFile(rom, 'a/0/0/2', files);
+    if (!narc) return null;
+    const banks = parseNarc(narc);
+    const lists = [dex, ...(opts.dexNamesOther || [])];
+    const isDex = (i, n) => lists.some((l) => l?.[i] && nameKey(l[i]) === nameKey(n));
+    for (let b = 0; b < banks.length; b++) {
+      // (the games' text writes ♀ and ♂ as the private characters U+246E / U+246D – shown here as ⑮ / ⑭)
+      const names = gen5Messages(banks[b]).map((n) => n.replace(/\u246e/g, '♀').replace(/\u246d/g, '♂'));
+      if (names.length < 650) continue;
+      let same = 0;
+      for (let i = 1; i <= 649; i++) if (isDex(i, names[i])) same++;
+      // (fail closed: a bank that isn't the species names – or a hack that renamed most of them – maps nothing)
+      if (same < 640) continue;
+      while (names.length > 650 && !names[names.length - 1]) names.pop();
+      // 1–649 keep their numbers (the retail games' own); the rest by name – Egg, Bad Egg and blank slots are no Pokémon
+      const vanilla = Array.from({ length: 650 }, (_, i) => i);
+      const m = gen3SpeciesMap(names.map((n, i) => (i > 649 && /^(egg|bad egg)$/i.test(n.trim()) ? '' : n)), vanilla, dex, opts.dexNamesOther || []);
+      for (const k of Object.keys(m.unknown)) if (Number(k) > 649 && !nameKey(names[k])) delete m.unknown[k];
+      const mapped = m.map.filter((v, i) => i > 649 && v > 0).length;
+      const out = { gen: 5, engine: mapped ? 'expanded' : 'vanilla', count: names.length - 1, changed: m.changed, source: { msg: `a/0/0/2#${b}` } };
+      if (mapped) Object.assign(out, { map: m.map, unknown: m.unknown });
+      return out;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A Gen 5 hack's own item names (Boundless Black 2: 1,179 items, numbered its own way past Black 2's 638): the text bank
+ * in a/0/0/2 that names items 1–4 Master, Ultra, Great and Poké Ball and has more entries than the retail games' 639.
+ * → names by the game's item number, or null (a retail game – its numbers are the app's own – or no such bank).
+ */
+export function gen5ItemNames(rom) {
+  try {
+    const files = listNdsFiles(rom);
+    const narc = ndsFile(rom, 'a/0/0/2', files);
+    if (!narc) return null;
+    const want = ['MASTERBALL', 'ULTRABALL', 'GREATBALL', 'POKEBALL'];
+    for (const buf of parseNarc(narc)) {
+      const names = gen5Messages(buf);
+      if (names.length <= 639 || !want.every((w, i) => nameKey(names[i + 1]) === w)) continue;
+      while (names.length && !names[names.length - 1]) names.pop();
+      return names.length > 639 ? names : null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * The highest National Dex number a GBA ROM's species table holds (romSpecies() result): a hack with Pokémon of later
  * generations – Light Platinum's Gen 4/5 ones, Run & Bun's 1000+ – lets the player pick them by hand, not only the base
  * game's 386. null when the ROM keeps the retail species (nothing to add) or nothing is known.
@@ -261,6 +335,11 @@ const XY_STATS = {
  * Mewtwo's two are told apart by the official stats. The first entry of a name is the species itself, an entry of the
  * same stats or a smaller gain another form (Gigantamax, a regional form, a hack's own). → { [index]: form } (the form
  * numbers of shared/forms.mjs) merged with `species.forms` (named forms), or null when there are none. Never throws.
+ *
+ * The Alolan forms are named like their species too (Run & Bun, Unbound: "Sandshrew") and have the species' base stats
+ * give or take a few – their types tell them (3.2.2, as the mobile app's TestFlight build 16): with `base.keys`
+ * (romTypes().keys: the game's type ids → type keys) a further entry of a species with an Alolan form whose types are
+ * that form's (Ice/Steel for Sandshrew) is form 1. A Galarian form (Meowth: Steel) has other types and stays its species.
  */
 export function gen3Forms(rom, species, base) {
   try {
@@ -270,6 +349,16 @@ export function gen3Forms(rom, species, base) {
       return o >= 0 && o + 6 <= rom.length ? Array.from(rom.subarray(o, o + 6)) : null;
     };
     const sum = (a) => a.reduce((x, y) => x + y, 0);
+    // (the base stats struct keeps the two types at +6 and +7 – romtypes.mjs gbaBaseStats)
+    const typesAt = (i) => {
+      const o = base.offset + i * base.stride + 6;
+      return Array.isArray(base.keys) && o >= 0 && o + 2 <= rom.length ? [...new Set([base.keys[rom[o]], base.keys[rom[o + 1]]])] : null;
+    };
+    const alolan = (i, id) => {
+      const want = formTypes(id, 1, 7);
+      const got = typesAt(i);
+      return !!want && !!got && !got.some((k) => !k) && got.length === want.length && want.every((k) => got.includes(k));
+    };
     const first = new Map();
     const out = { ...(species.forms || {}) };
     for (let i = 1; i < species.map.length; i++) {
@@ -279,7 +368,12 @@ export function gen3Forms(rom, species, base) {
         first.set(id, i);
         continue;
       }
-      if (out[i] || !hasMega(id)) continue;
+      if (out[i]) continue;
+      if (hasAlola(id) && alolan(i, id)) {
+        out[i] = 1;
+        continue;
+      }
+      if (!hasMega(id)) continue;
       const s = stats(i);
       const s0 = stats(first.get(id));
       if (!s || !s0 || s.every((x) => !x)) continue;

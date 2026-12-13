@@ -5,7 +5,7 @@
 // player – solo, outside any link. Never commit ROMs, saves or screenshots.
 //
 //   node scripts/app-drive.mjs --rom <game> --save <battery.sav> --data <scratch dir> [--port 7461] [--ctl 7462]
-//        [--engine] [--state <fast player state>] [--show]
+//        [--engine] [--state <fast player state>] [--rules <json: the run's rules>] [--show]
 //
 //   GET /press?keys=a,x&ms=120          hold game buttons (as a controller does) for ms, then let go (&f=8: for 8 of the
 //                                       game's frames instead – every wait takes f=, the same whatever speed the game runs)
@@ -73,7 +73,7 @@ async function main() {
   for (let i = 0; i < 150; i++) { try { await api('/api/status'); break; } catch { await sleep(200); } }
   const libNow = await api('/api/library');
   const own = libNow.roms.find((r) => basename(r.file || '') === basename(rom)) || libNow.roms[0];
-  const built = await api('/api/runs/build', { romId: own.id, randomize: false, mode: 'soullink', players: { p1: { name: 'Sam' }, p2: { name: 'Tim' } }, buildFor: ['p1'], gameId: own.gameId, name: 'Drive', rules: {} });
+  const built = await api('/api/runs/build', { romId: own.id, randomize: false, mode: 'soullink', players: { p1: { name: 'Sam' }, p2: { name: 'Tim' } }, buildFor: ['p1'], gameId: own.gameId, name: 'Drive', rules: opt('rules') ? JSON.parse(opt('rules')) : {} });
   const runId = built.manifest.id;
   if (opt('save')) await api(`/api/runs/${runId}/save/p1`, new Uint8Array(readFileSync(resolve(opt('save')))), 'PUT');
   const win = new BrowserWindow({ width: 1100, height: 780, show: flag('show'), webPreferences: { partition: 'app-drive', backgroundThrottling: false } });

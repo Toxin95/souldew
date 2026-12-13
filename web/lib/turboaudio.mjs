@@ -82,9 +82,176 @@ const SHORT_LOOP = 6; // seconds: a loop shorter than this repeats a phrase, not
 const LIB_LEN = 30; // seconds: the longest stretch of a loop or bed kept per song (int16 stereo, ≈5.5 MB at 48 kHz)
 const LIB_TOTAL = 90; // seconds kept over all songs – the least recently heard go first
 const Q = 32767;
-// The DS song synthesized from the ROM (sdat-synth.mjs) is about this much quieter than the game's own mix
-// (measured on HeartGold: New Bark Town, Route 29, Elm's lab, wild battle – 1.23 to 1.8, music and effects).
+// The DS song synthesized from the ROM (sdat-synth.mjs) and the 3DS track from the ROM (romvoice.mjs) play at the
+// level the game itself plays each song at 1× (LevelMatch below). Until 3.1 the synth had one fixed factor (1.45, tuned
+// on HeartGold's field music with its sound effects) and the ROM track none – "Music on fast forward is louder". Measured
+// offline (EBU R128: the game's own 1× sound from the native hosts against the mixer's fast-forward): HeartGold's title
+// came out 3.5 LU louder than the game, its field music 1.4 LU quieter; the 3DS games mix their streams well below full
+// scale – the title track of Pokémon Y 5.8 dB under the file, Sun 5 dB, Ultra Moon 12.5 dB – so the track played 5 to
+// 12.5 LU too loud. Before a song was heard at 1×: the session's typical level for that kind of source, else these.
 const SYNTH_GAIN = 1.45;
+const ROM_GAIN = 0.5;
+const LEVEL_MIN = 0.1; // −20 dB … +12 dB: a measurement outside is a misreading (a song the game plays muted, a wrong key)
+const LEVEL_MAX = 4;
+
+/**
+ * The loudness meter of ITU-R BS.1770 / EBU R128 (K-weighting: a high shelf and a high pass, the channels' powers
+ * summed) over 400 ms blocks – for two signals side by side: the game's own sound at 1× and the turbo music's source
+ * playing along silently at unit level. Per song (or 3DS track) it keeps the blocks where both sound and gives the
+ * factor that makes the source as loud as the game plays it. The game's sound has its sound effects in it (and ducks the
+ * music now and then): blocks far above the typical difference (an attack, a cry) or far below (the music held down)
+ * are left out, the rest is summed – energy, like the integrated loudness. In-game music volume and the game's own
+ * fades are part of what is measured; the app's volume comes after the mixer (both alike).
+ */
+export class LevelMatch {
+  constructor(sampleRate, { block = 0.4, keep = 300, min = 10 } = {}) {
+    this.sr = sampleRate;
+    this.block = Math.round(block * sampleRate);
+    this.keep = keep; // blocks kept per song (2 minutes)
+    this.min = min; // blocks needed before a song has a level of its own (4 s)
+    this.kw = kWeights(sampleRate);
+    this.zg = new Float64Array(16); // filter states: game L/R, source L/R × two biquads × two
+    this.zs = new Float64Array(16);
+    this.acc = { key: null, n: 0, g: 0, s: 0 };
+    this.songs = new Map(); // key → { g: Float64Array, s: Float64Array, n, at, gain } (least recently measured first)
+    this.version = 0; // counts changes of any song's level (the mixer reports them)
+  }
+
+  /** One block of both signals (the same n samples): the game's (gL, gR) and the source's at unit level (sL, sR). */
+  feed(key, gL, gR, sL, sR, n) {
+    const a = this.acc;
+    if (a.key !== key) {
+      a.key = key;
+      a.n = a.g = a.s = 0;
+      this.zg.fill(0);
+      this.zs.fill(0);
+    }
+    a.g += kPower(this.kw, this.zg, gL, gR, n);
+    a.s += kPower(this.kw, this.zs, sL, sR, n);
+    a.n += n;
+    if (a.n < this.block) return;
+    const pg = a.g / a.n;
+    const ps = a.s / a.n;
+    a.n = a.g = a.s = 0;
+    // both must really sound (≈ −50 LUFS): a song's quiet bars, the game between two sounds say nothing about the level
+    if (pg < 1.2e-5 || ps < 1.2e-5) return;
+    let e = this.songs.get(key);
+    if (e) this.songs.delete(key);
+    else e = { g: new Float64Array(this.keep), s: new Float64Array(this.keep), n: 0, at: 0, gain: null };
+    this.songs.set(key, e);
+    while (this.songs.size > 64) this.songs.delete(this.songs.keys().next().value);
+    e.g[e.at] = pg;
+    e.s[e.at] = ps;
+    e.at = (e.at + 1) % this.keep;
+    e.n = Math.min(this.keep, e.n + 1);
+    if (e.n >= this.min && (e.n < 40 || e.n % 5 === 0)) {
+      const g = levelOf(e);
+      if (g != null && (e.gain == null || Math.abs(20 * Math.log10(g / e.gain)) >= 0.1)) {
+        e.gain = g;
+        this.version++;
+      }
+    }
+  }
+
+  /** Breaks the block being summed (a cut in either signal: a jump, a crossfade, fast-forward). */
+  reset() {
+    this.acc.key = null;
+  }
+
+  /** The factor for song `key` (null: not measured enough). */
+  gain(key) {
+    return this.songs.get(key)?.gain ?? null;
+  }
+
+  /** The typical factor of the songs measured whose key starts with `prefix` (the median), or null. */
+  typical(prefix) {
+    const all = [];
+    for (const [k, e] of this.songs) if (e.gain != null && k.startsWith(prefix)) all.push(e.gain);
+    if (!all.length) return null;
+    all.sort((x, y) => x - y);
+    return all[all.length >> 1];
+  }
+}
+
+/** A song's factor from its blocks: the blocks near the typical difference, energy over energy. */
+function levelOf(e) {
+  const d = [];
+  for (let i = 0; i < e.n; i++) d.push(10 * Math.log10(e.g[i] / e.s[i]));
+  const sorted = d.slice().sort((x, y) => x - y);
+  const med = sorted[sorted.length >> 1];
+  let g = 0;
+  let s = 0;
+  for (let i = 0; i < e.n; i++) {
+    if (d[i] > med + 3 || d[i] < med - 6) continue; // a sound effect over the music / the music held down
+    g += e.g[i];
+    s += e.s[i];
+  }
+  if (!(s > 0)) return null;
+  return Math.min(LEVEL_MAX, Math.max(LEVEL_MIN, Math.sqrt(g / s)));
+}
+
+/** BS.1770's K-weighting for this sample rate: the high shelf (+4 dB above ~1.7 kHz) and the high pass (~38 Hz). */
+function kWeights(sr) {
+  const shelf = (() => {
+    const A = 10 ** (3.999843853973347 / 40);
+    const w = (2 * Math.PI * 1681.974450955533) / sr;
+    const al = Math.sin(w) / (2 * 0.7071752369554196);
+    const c = Math.cos(w);
+    const q = 2 * Math.sqrt(A) * al;
+    const a0 = A + 1 - (A - 1) * c + q;
+    return [(A * (A + 1 + (A - 1) * c + q)) / a0, (-2 * A * (A - 1 + (A + 1) * c)) / a0, (A * (A + 1 + (A - 1) * c - q)) / a0, (2 * (A - 1 - (A + 1) * c)) / a0, (A + 1 - (A - 1) * c - q) / a0];
+  })();
+  const hp = (() => {
+    const w = (2 * Math.PI * 38.13547087602444) / sr;
+    const al = Math.sin(w) / (2 * 0.5003270373238773);
+    const c = Math.cos(w);
+    const a0 = 1 + al;
+    return [(1 + c) / 2 / a0, -(1 + c) / a0, (1 + c) / 2 / a0, (-2 * c) / a0, (1 - al) / a0];
+  })();
+  return [shelf, hp];
+}
+
+/** The K-weighted power of a stereo block (summed over its samples, L² + R²); z: the filters' states (8 per side). */
+function kPower(kw, z, L, R, n) {
+  let e = 0;
+  for (let ch = 0; ch < 2; ch++) {
+    const x = ch ? R : L;
+    const o = ch * 8;
+    const [b0, b1, b2, a1, a2] = kw[0];
+    const [c0, c1, c2, d1, d2] = kw[1];
+    let x1 = z[o];
+    let x2 = z[o + 1];
+    let y1 = z[o + 2];
+    let y2 = z[o + 3];
+    let u1 = z[o + 4];
+    let u2 = z[o + 5];
+    let v1 = z[o + 6];
+    let v2 = z[o + 7];
+    for (let i = 0; i < n; i++) {
+      const xi = x[i];
+      const y = b0 * xi + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+      x2 = x1;
+      x1 = xi;
+      y2 = y1;
+      y1 = y;
+      const v = c0 * y + c1 * u1 + c2 * u2 - d1 * v1 - d2 * v2;
+      u2 = u1;
+      u1 = y;
+      v2 = v1;
+      v1 = v;
+      e += v * v;
+    }
+    z[o] = x1;
+    z[o + 1] = x2;
+    z[o + 2] = y1;
+    z[o + 3] = y2;
+    z[o + 4] = u1;
+    z[o + 5] = u2;
+    z[o + 6] = v1;
+    z[o + 7] = v2;
+  }
+  return e;
+}
 
 /** Stereo ring buffer addressed by absolute sample positions (samples ever written). */
 export class AudioRing {
@@ -314,7 +481,7 @@ function* findBed(ring, feats, n, end, sampleRate, win) {
  * onEvent receives small status objects ({ type: 'found' | 'turbo', … }) for debugging.
  */
 export class TurboMixer {
-  constructor(sampleRate, { seconds = 60, onEvent = null, minPlay = MIN_PLAY } = {}) {
+  constructor(sampleRate, { seconds = 60, onEvent = null, minPlay = MIN_PLAY, romLevel = ROM_GAIN, synthLevel = SYNTH_GAIN } = {}) {
     const S = (sec) => Math.round(sec * sampleRate);
     this.sr = sampleRate;
     this.k = { minSeg: S(5), minBedSeg: S(4), sil: S(0.4), settle: S(0.4), hold: S(0.15), fade: S(0.08), margin: S(2), research: Math.round((3 * sampleRate) / HOP) };
@@ -434,6 +601,15 @@ export class TurboMixer {
     // 3DS: the game's own music track (see the top) – the voice, its fade, and what the page said last
     this.rom = new RomVoice(sampleRate);
     this.rv = { v: 0, t: 0, s: 0 };
+    // The level the synthesized song and the ROM track play at: measured per song against the game's own 1× sound
+    // (LevelMatch – both sources play along silently at 1× anyway), so fast-forward is as loud as the game.
+    this.lm = new LevelMatch(sampleRate);
+    this.lmVersion = 0;
+    this.k.romLevel = romLevel; // (before any measurement – tests that follow the track to the sample use 1)
+    this.k.synthLevel = synthLevel;
+    this.rom.gainOf = (id) => this.lm.gain(`r:${id}`) ?? this.lm.typical('r:') ?? this.k.romLevel;
+    this.k.lmSettle = S(1.5); // a song's first moments aren't measured (the game fades the old one out, the new one in)
+    this.lmTap = { l: null, r: null };
     this.romWant = null; // the position for a track that hasn't arrived yet { id, pos, at (clock) }
     this.romResync = 0; // samples left to wait, after fast-forward, for the game's position before going back to its sound
     this.romNone = false; // the page found no music stream: the voice isn't the music
@@ -459,6 +635,11 @@ export class TurboMixer {
     this.k.sfxIn = S(0.005);
     this.k.sfxOut = S(0.03);
     this.quanta = 0; // render blocks processed (diagnostics: is the audio thread running this mixer at all?)
+  }
+
+  /** The DS synthesizer, each song at the level measured for it. */
+  newSynth() {
+    return new SdatSynth(this.sr, { gain: this.k.synthLevel, gainOf: (key) => this.lm.gain(`s:${key}`) ?? this.lm.typical('s:') });
   }
 
   emit(e) {
@@ -502,6 +683,7 @@ export class TurboMixer {
       romLevel: +this.rv.t.toFixed(2),
       romAlign: this.al.last ? { d: this.al.last.d, score: +this.al.last.score.toFixed(3) } : null,
       sfx: this.sv.t > 0 || this.sfx.stats.onsets ? { level: +this.sv.t.toFixed(2), ...this.sfx.stats } : null,
+      musicLevel: this.levelNow(), // the synthesized song's / ROM track's level, matched to the game's 1× sound
     };
   }
 
@@ -544,10 +726,10 @@ export class TurboMixer {
     } else if (m.type === 'song') {
       this.songKey(m.key ?? null);
     } else if (m.type === 'sdat-ready') {
-      if (!this.synth) this.synth = new SdatSynth(this.sr, { gain: SYNTH_GAIN });
+      if (!this.synth) this.synth = this.newSynth();
       if (this.key) this.synth.song(this.key);
     } else if (m.type === 'sdat') {
-      if (!this.synth) this.synth = new SdatSynth(this.sr, { gain: SYNTH_GAIN });
+      if (!this.synth) this.synth = this.newSynth();
       this.synth.add(m.key, m.pack);
       this.retarget();
     } else if (m.type === 'rom-track') {
@@ -1602,6 +1784,8 @@ export class TurboMixer {
       while (i < n && inL[i] === 0 && inR[i] === 0) i++;
       if (i === n) inL = inR = null;
     }
+    const gameL = inL;
+    const gameR = inR;
     if (this.turbo && this.mode === 'music' && !this.paused && !this.skip) this.judgeChop(inL, inR, n);
     if (inL) this.record(inL, inR, n);
     else {
@@ -1626,7 +1810,39 @@ export class TurboMixer {
     // DeSmuME: always through the 1 ms delay (switching it would jump), dips only while its sound skips
     if (this.skip) [inL, inR] = this.declick(inL || this.zeros(n), inR || this.zeros(n), n, this.turbo || this.hold > 0);
     this.mix(inL, inR, outL, outR, n);
+    this.measureLevel(gameL, gameR, n);
     this.tellPlaying();
+  }
+
+  /** Is the game's sound now a fair measure of how loud it plays its music (1×, settled, nothing handed over)? */
+  get measuring() {
+    return !this.turbo && this.hold <= 0 && this.settle <= 0 && !this.paused && this.romHand <= 0 && this.romResync <= 0 && !this.al.target;
+  }
+
+  /**
+   * At 1× the synthesized song and the ROM track play along silently: next to the game's own sound (this block, before
+   * anything of the mixer's) they give the level each song needs (LevelMatch).
+   */
+  measureLevel(gL, gR, n) {
+    const t = gL && this.measuring && this.syn.v === 0 ? this.synth?.tap() : null;
+    if (t && t.key === this.key && t.age > this.k.lmSettle) this.lm.feed(`s:${t.key}`, gL, gR, t.l, t.r, n);
+    else if (gL && this.lmTap.ok) this.lm.feed(`r:${this.rom.id}`, gL, gR, this.lmTap.l, this.lmTap.r, n);
+    else this.lm.reset();
+    if (this.lm.version === this.lmVersion) return;
+    this.lmVersion = this.lm.version;
+    const lv = this.levelNow();
+    if (lv) this.emit({ type: 'music-level', ...lv });
+  }
+
+  /** The level the turbo music plays at now (diagnostics): { src, of, db (vs. the source as it is), measured }. */
+  levelNow() {
+    const db = (g) => +(20 * Math.log10(g)).toFixed(1);
+    if (this.synth?.cur) {
+      const key = this.synth.cur.key;
+      return { src: 'sdat', of: key, db: db(this.synth.levelOf(key)), measured: this.lm.gain(`s:${key}`) != null };
+    }
+    if (this.rom.id != null) return { src: 'rom', of: this.rom.id, db: db(this.rom.levelOf(this.rom.id)), measured: this.lm.gain(`r:${this.rom.id}`) != null };
+    return null;
   }
 
   /** What reaches the speakers now: 'game' (its own sound – sped up while fast-forwarding), 'lib' / 'loop' / 'bed' (and for which song), 'quiet'. */
@@ -1666,6 +1882,8 @@ export class TurboMixer {
 
   /** The ROM track: always played (silently at 1× – it keeps its place), heard at its fade's level. */
   mixRom(outL, outR, n) {
+    const lm = this.lmTap;
+    lm.ok = false;
     if (this.rom.id == null || (this.paused && this.rv.v === 0)) return;
     const r = this.rv;
     const from = r.v;
@@ -1675,7 +1893,17 @@ export class TurboMixer {
     }
     const k = outR === outL ? 0.5 : 1; // (mono out: both sides land in one)
     if (from === 0 && r.v === 0) {
-      this.rom.render(this.romSink(n), this.romSink(n), n, 0, 0); // plays along silently, in time
+      // plays along silently, in time – lined up with the game's sound and settled, at its own level for LevelMatch
+      const id = this.rom.id;
+      if (this.lmRom?.id !== id) this.lmRom = { id, age: 0 };
+      this.lmRom.age += n;
+      if (this.al.ok && this.rom.xf <= 0 && this.lmRom.age > this.k.lmSettle && this.measuring) {
+        if (!lm.l || lm.l.length < n) [lm.l, lm.r] = [new Float32Array(Math.max(128, n)), new Float32Array(Math.max(128, n))];
+        lm.l.fill(0, 0, n);
+        lm.r.fill(0, 0, n);
+        this.rom.render(lm.l, lm.r, n, 1, 1, true);
+        lm.ok = true;
+      } else this.rom.render(this.romSink(n), this.romSink(n), n, 0, 0);
       return;
     }
     this.rom.render(outL, outR, n, from * k, r.v * k);

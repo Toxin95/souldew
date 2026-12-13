@@ -7,17 +7,22 @@
 
 import { PROGRESSION } from './routes.mjs';
 import { slotsOf, runMode } from './slots.mjs';
+import { systemGeneration } from './romid.mjs';
+import { modeState, modesView, activeModes, withBombCosts, TYPES } from './modes.mjs';
+import { livesLeft, deathsIn } from './lives.mjs';
 
 export const OVERLAY_FEED = 30; // newest log entries in a snapshot (alerts only need the latest ones)
-export const WIDGETS = ['team', 'card', 'counters', 'where', 'alerts', 'stats', 'popup'];
+export const WIDGETS = ['team', 'card', 'counters', 'where', 'alerts', 'stats', 'popup', 'modes', 'roulette', 'bomb', 'lottery', 'boss', 'blame'];
+/** The challenge modes' widgets (they show a run's modes – the Stream page lists them while the run uses any). */
+export const MODE_WIDGETS = ['modes', 'roulette', 'bomb', 'lottery', 'boss', 'blame'];
 /** The Pokémon a test alert may show beyond the run's own (Pikachu, Eevee → Umbreon, the killer Miltank). */
 export const TEST_SPECIES = [25, 133, 197, 241];
 const GEN = { gb: 1, sgb: 1, gbc: 2, gba: 3, nds: 4 };
 const KEEP = ['player:', 'live:', 'party:', 'enc:', 'pair:', 'where:'];
 
-/** The run's generation: its game's system, else the base ROM's file extension (older manifests), else 4. */
+/** The run's generation: its game's system (a DS game's by its game code), else the base ROM's file extension (older manifests), else 4. */
 export function runGen(manifest) {
-  if (GEN[manifest?.game?.system]) return GEN[manifest.game.system];
+  if (GEN[manifest?.game?.system]) return systemGeneration(manifest.game.system, manifest.game.code);
   const ext = String(manifest?.base?.name || '').toLowerCase().match(/\.(gbc|gba|gb|sgb|nds)$/)?.[1];
   return GEN[ext] || 4;
 }
@@ -48,14 +53,14 @@ const LITE = {
   'pair:': (v) => ({ state: str(v.state, 12), diedAt: num(v.diedAt), level: int(v.level), ...(v.killer?.species ? { killer: { species: int(v.killer.species), level: int(v.killer.level), kind: str(v.killer.kind, 10) } } : {}) }),
   'where:': (v) => ({
     gen: int(v.gen), id: int(v.id), name: str(v.name, 40), at: num(v.at),
-    ...(v.fight && typeof v.fight === 'object' ? { fight: { kind: str(v.fight.kind, 10), species: int(v.fight.species), level: int(v.fight.level) } } : {}),
+    ...(v.fight && typeof v.fight === 'object' ? { fight: { kind: str(v.fight.kind, 10), species: int(v.fight.species), level: int(v.fight.level), ...(v.fight.boss ? { boss: true } : {}) } } : {}),
   }),
 };
 
 function liteFeed(v) {
   const n = v?.msg?.vars?.n;
   return {
-    at: num(v.at), type: str(v.type, 12), slot: str(v.slot, 2), area: v.area ? str(v.area, 60) : null, species: int(v.species),
+    at: num(v.at), type: str(v.type, 12), slot: str(v.slot, 2), area: v.area ? str(v.area, 60) : null, species: int(v.species), ...(v.type === 'mode' ? { mode: str(v.mode, 12) } : {}),
     ...(Number.isInteger(n) ? { n } : {}), ...(v.type === 'evolve' ? { from: int(v.msg?.vars?.from?.species), to: int(v.msg?.vars?.to?.species) } : {}),
   };
 }
@@ -85,10 +90,35 @@ export function areaLabel(key, { doc = {}, tables = {}, lang = 'en' } = {}) {
 }
 
 /**
+ * The lives a run has left, as the app counts them (shared/lives.mjs, with the bomb's explosion costing more –
+ * shared/modes.mjs withBombCosts): { total, pool, pools: { all | slot: { left, used, out } } }, or null while the rule
+ * is off. `raw` is the stored doc, `st` its modeState.
+ */
+export function livesView(raw, st) {
+  const scan = (prefix) => Object.fromEntries(Object.keys(raw || {}).filter((k) => k.startsWith(prefix)).map((k) => [k.slice(prefix.length), raw[k]?.v]).filter(([, v]) => v && typeof v === 'object'));
+  const pairs = scan('pair:');
+  const lv = livesLeft(st.rules, st.slots, withBombCosts(deathsIn(pairs, scan('extra:'), { slots: st.slots, encs: scan('enc:') }), st.rules, pairs));
+  return lv ? { total: lv.total, pool: lv.pool, pools: Object.fromEntries(Object.entries(lv.pools).map(([id, p]) => [id, { left: p.left, used: p.used, out: p.out }])) } : null;
+}
+
+/**
+ * The challenge modes of a run as the overlays and the stream API show them (shared/modes.mjs modesView, plus the
+ * lives left), or null while the run uses none. Whether a boss battle is on the line comes from each player's
+ * location (`where:<slot>`.fight.boss, written by the play view only in a game where the mode is on).
+ */
+export function runModes(manifest, raw) {
+  const slots = slotsOf(manifest);
+  const st = modeState(raw, { slots, mode: runMode(manifest) });
+  if (!activeModes(st.rules, st.mode).length) return null;
+  const boss = Object.fromEntries(slots.map((s) => [s, !!raw?.[`where:${s}`]?.v?.fight?.boss]));
+  return { ...modesView(st, { boss }), lives: livesView(raw, st) };
+}
+
+/**
  * What /api/runs/:id/overlay answers. `doc` is the stored doc ({ key: { v, t, by } }); `speciesName(id)` and
  * `tables` (see areaLabel) fill in the names the overlay needs, in its language.
  */
-export function overlaySnapshot(manifest, doc, { lang = 'en', speciesName = null, tables = {} } = {}) {
+export function overlaySnapshot(manifest, doc, { lang = 'en', speciesName = null, tables = {}, typeName = null } = {}) {
   const raw = doc && typeof doc === 'object' ? doc : {};
   const d = {};
   const feed = [];
@@ -121,9 +151,12 @@ export function overlaySnapshot(manifest, doc, { lang = 'en', speciesName = null
     else if (k.startsWith('feed:')) { for (const x of [v.species, v.from, v.to]) if (x) ids.add(x); if (v.area) areas.add(v.area); }
     else if (k.startsWith('where:') && v.fight?.species) ids.add(v.fight.species);
   }
+  const modes = runModes(manifest, raw);
+  for (const a of [...(modes?.roulette?.cands || []), modes?.roulette?.area, modes?.bomb?.area, modes?.bomb?.from, ...(modes?.links || []).flatMap((l) => [l.area, ...Object.values(l.victims).map((v) => v.area)])]) if (a) areas.add(a);
   return {
     v: 1, id: manifest?.id || null, name: str(manifest?.name, 80), mode: runMode(manifest), gen: runGen(manifest), slots, players,
-    createdAt: manifest?.createdAt || null, doc: d,
+    createdAt: manifest?.createdAt || null, doc: d, modes,
+    ...(modes?.types ? { typeNames: Object.fromEntries(TYPES.map((k) => [k, (typeName && typeName(k)) || k])) } : {}),
     species: speciesName ? Object.fromEntries([...ids].map((i) => [i, speciesName(i)])) : {},
     areas: Object.fromEntries([...areas].map((a) => [a, areaLabel(a, { doc: raw, tables, lang })])),
     at: Date.now(),
@@ -244,24 +277,61 @@ export function countersOf(S) {
 const ALERT_TYPES = ['death', 'catch', 'badge', 'evolve']; // the end of a run comes from run:status (also set by hand)
 const FRESH = 3 * 60 * 1000; // older entries arriving late (a sync catching up) are not announced
 
+/** The caught Pokémon of an area's group: [{ slot, species, nick }]. */
+export function membersAt(S, area) {
+  return (S?.slots || []).map((s) => {
+    const e = S.doc?.[`enc:${area}:${s}`];
+    return e?.outcome === 'caught' && e.species ? { slot: s, species: e.species, nick: e.nickname || '' } : null;
+  }).filter(Boolean);
+}
+
+/**
+ * Random link's alert for the link draw of `area` (S.modes.links): per player whose Pokémon died instead, that victim,
+ * their Pokémon that survived the death (B) and the group B is linked with now. null when nobody died instead.
+ */
+function linkAlert(S, area, id) {
+  const rec = (S?.modes?.links || []).find((l) => l.area === area);
+  const victims = Object.entries(rec?.victims || {}).map(([s, v]) => {
+    const x = S.doc[`enc:${area}:${s}`]; // the swap put the victim into the dead group …
+    const b = S.doc[`enc:${v.area}:${s}`]; // … and its partner into the victim's place
+    return {
+      slot: s, area: v.area, label: S.areas?.[v.area] || v.area, victim: x?.species ? { species: x.species, nick: x.nickname || '' } : null,
+      partner: b?.species ? { species: b.species, nick: b.nickname || '' } : null, with: membersAt(S, v.area).filter((m) => m.slot !== s),
+    };
+  }).filter((v) => v.victim);
+  return victims.length ? { id, type: 'link', slot: rec.by || null, area, label: S.areas?.[area] || area, victims } : null;
+}
+
 /**
  * Alerts for what changed from `prev` to `S`: new log entries (death, catch, badge, evolution), the run's end and
- * level milestones (every 10th level, reached one step at a time – a bad read or a loaded state isn't one).
+ * level milestones (every 10th level, reached one step at a time – a bad read or a loaded state isn't one) – and the
+ * challenge modes' moments: the roulette's pick, the bomb going off (the lives it cost; one that ends the run is the
+ * run's end, with its reason) and a Random link victim.
  * `seen` (a Set of feed keys) is updated; on the first snapshot (prev null) everything counts as seen.
  */
 export function alertsBetween(prev, S, seen, now = Date.now()) {
   const out = [];
   const feed = Object.entries(S?.doc || {}).filter(([k]) => k.startsWith('feed:')).sort((a, b) => (a[1].at || 0) - (b[1].at || 0));
+  const linked = new Set();
   for (const [k, f] of feed) {
     if (seen.has(k)) continue;
     seen.add(k);
-    if (!prev || !ALERT_TYPES.includes(f.type) || now - (f.at || 0) > FRESH) continue;
+    if (!prev || now - (f.at || 0) > FRESH) continue;
+    if (f.type === 'mode') {
+      // (a link draw logs a line per victim – one alert for the draw)
+      if (f.mode === 'randomLink' && f.slot && f.area && !linked.has(f.area)) {
+        linked.add(f.area);
+        const a = linkAlert(S, f.area, k);
+        if (a) out.push(a);
+      } else if (f.mode === 'bomb' && k.startsWith('feed:bomb-blast-')) {
+        out.push({ id: k, type: 'bomb', slot: f.slot || null, area: f.area || null, label: f.area ? S.areas?.[f.area] || f.area : '', members: membersAt(S, f.area), n: f.n ?? null });
+      }
+      continue;
+    }
+    if (!ALERT_TYPES.includes(f.type)) continue;
     const a = { id: k, type: f.type, slot: f.slot || null, area: f.area || null, label: f.area ? S.areas?.[f.area] || f.area : '' };
     if (f.type === 'death') {
-      a.members = (S.slots || []).map((s) => {
-        const e = S.doc[`enc:${f.area}:${s}`];
-        return e?.outcome === 'caught' && e.species ? { slot: s, species: e.species, nick: e.nickname || '' } : null;
-      }).filter(Boolean);
+      a.members = membersAt(S, f.area);
       a.killer = S.doc[`pair:${f.area}`]?.killer || null;
     } else if (f.type === 'catch') {
       const e = S.doc[`enc:${f.area}:${f.slot}`];
@@ -271,6 +341,10 @@ export function alertsBetween(prev, S, seen, now = Date.now()) {
     } else if (f.type === 'badge') a.n = f.n ?? S.doc[`live:${f.slot}`]?.badges ?? null;
     else if (f.type === 'evolve') Object.assign(a, { from: f.from, to: f.to });
     out.push(a);
+  }
+  const r = S?.modes?.roulette;
+  if (prev && r?.area && r.seq > (prev.modes?.roulette?.seq || 0) && now - (r.at || 0) <= FRESH) {
+    out.push({ id: `roulette:${r.seq}`, type: 'roulette', area: r.area, label: S.areas?.[r.area] || r.area, members: membersAt(S, r.area), respin: r.seq > 1 });
   }
   const st = S?.doc?.['run:status'];
   if (prev && st?.state && prev.doc?.['run:status']?.state !== st.state) out.push({ id: `run:${st.state}:${st.at}`, type: 'run', state: st.state, reason: st.reason || '', slot: st.by || null });
@@ -343,6 +417,13 @@ export function overlaySize(w, n = 1, { layout = 'h', nick = false, hp = true } 
     case 'where': return v ? [380, 24 + p * 128 + (p - 1) * 10] : [24 + p * 340 + (p - 1) * 10, 152];
     case 'alerts': return [960, 440];
     case 'stats': return v ? [340, 230 + (p > 2 ? 16 : 0)] : [640 + p * 110, 64];
+    // the challenge modes' widgets (web/overlay-modes.mjs)
+    case 'modes': return v ? [340, 400] : [1280, 84];
+    case 'roulette': return [440, 540];
+    case 'lottery': return [440, 540];
+    case 'bomb': return v ? [320, 310] : [620, 156];
+    case 'boss': return v ? [380, 24 + p * 112 + (p - 1) * 10] : [24 + p * 340 + (p - 1) * 10, 136];
+    case 'blame': return v ? [340, 120 + p * 74] : [48 + p * 200, 220];
     default: return [960, 540];
   }
 }

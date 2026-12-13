@@ -34,6 +34,10 @@
 //                                             depth cut after each)
 //                              [--tgds]      (the DS: playing together's ⚔, catch, tombstone, "come here" and the A menu
 //                                             on A's picture, from data handed to A's overlay)
+//                              [--calibrate [--walk up,up]] (the DS: the billboard's foot and depth measured on A's own
+//                                             sprite, after A's steps – a new game's billboardFoot / billboardDepth;
+//                                             calibrate.json)
+//                              [--why]       (at the end B leaves: A's Shared World switch stays, greyed, with the reason)
 //                              [--clip]      (a muted clip of A's picture: B walks away and around, A walks and turns)
 //                              [--play-together] (a Play together run instead of a SoulLink – shared/playtogether.mjs:
 //                                             every player builds only their own game and plays their library save)
@@ -1217,7 +1221,32 @@ async function main() {
       return s?.partners && Object.keys(s.partners).length >= profiles.length - 1;
     }, 30000);
     log('A sees', JSON.stringify((await world(0)).partners));
+    // ("Which player are you?" can come up over the pictures here – closed, not answered: the screenshots show the games)
+    for (const [i] of profiles.entries()) await ev(i, "document.querySelector('dialog[open] .modal-x')?.click(); true").catch(() => null);
+    await sleep(300);
     for (const [i] of profiles.entries()) await shot('01-same-map', i);
+    // the self-check and the switch as each page shows them (shared/worldcheck.mjs, shared/worldwhy.mjs)
+    log('self-check', JSON.stringify(await Promise.all(profiles.map(async (_, i) => ({ trust: (await world(i))?.trust,
+      toggle: await ev(i, `(() => { const l = document.querySelector('.world-toggle'); return l ? { text: l.textContent.trim(), off: l.classList.contains('is-off'), why: document.querySelector('.world-why')?.textContent || null } : null; })()`).catch(() => null) })))));
+    if (args.includes('--calibrate')) {
+      // the DS: the billboard foot and depth measured on A's own sprite (standing still, B somewhere else) – the table's
+      // billboardFoot / billboardDepth (web/lib/worldds.mjs calibrate)
+      const cal = [];
+      // (--walk up,up: A steps there first – off the tall grass, whose blades cover the feet and are nearer than the sprite)
+      if (isDs) for (const d of String(opt('walk', '')).split(',').filter(Boolean)) await ds.step(0, d);
+      // ("Which player are you?" over A's picture – closed, not answered)
+      await ev(0, "document.querySelector('dialog[open] .modal-x')?.click(); true").catch(() => null);
+      for (const d of ['down', 'left', 'up', 'right']) {
+        if (isDs) await ds.turn(0, d);
+        await sleep(1500);
+        cal.push(await emu(0, 'JSON.stringify(w.calibrate?.() ?? null)').then((x) => JSON.parse(x || 'null')));
+        await shot(`calibrate-${d}`, 0, true);
+      }
+      writeFileSync(join(out, 'calibrate.json'), JSON.stringify(cal, null, 1));
+      log('calibrate', JSON.stringify(cal.map((c) => ({ best: c?.best, toward: c?.depth?.toward, median: c?.depth?.median, pixels: c?.depth?.pixels, table: c?.table }))));
+      finish(0);
+      return;
+    }
     if (args.includes('--occlusion')) {
       await occlusion({ world, hold, shot, log, sleep, until, out, emu });
       finish(0);
@@ -1233,7 +1262,7 @@ async function main() {
         tombs: [{ id: 'tomb:p2:test', slot: 'p2', fam: 0, map: b.map, x: b.x - 32, y: b.y + 16, h: b.h }],
         ping: null };
       const fam = await emu(0, 'w?.state?.()?.game');
-      const famNo = { platinum_us: 21, heartgold_us: 22, soulsilver_us: 22 }[fam] || 0;
+      const famNo = { platinum_us: 21, diamond_us: 21, pearl_us: 21, heartgold_us: 22, soulsilver_us: 22 }[fam] || 0;
       data.tombs[0].fam = famNo;
       const feed = (d) => emu(0, `(w.together(${JSON.stringify(d)}), true)`);
       for (let n = 0; n < 6; n++) { await feed(data); await sleep(150); }
@@ -1365,9 +1394,12 @@ async function main() {
     const m = await until('menu opens', async () => (await world(0))?.menu, 5000).catch(() => null);
     log('menu', JSON.stringify(m));
     await shot('05-menu', 0);
-    // choose Wave (down, down, A) through the keyboard path of the overlay
+    // choose Wave (down to the emote row – its first is Wave –, then A) through the keyboard path of the overlay
+    // (by the menu's own selection: Give item and Watch come and go, so the row isn't always two steps down)
     if (m) {
-      for (const k of ['ArrowDown', 'ArrowDown']) await ev(0, `(() => { const f = document.querySelector('.console-screen iframe'); f.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true })); })()`);
+      const key = (k) => ev(0, `(() => { const f = document.querySelector('.console-screen iframe'); f.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: ${JSON.stringify(k)}, bubbles: true })); })()`);
+      for (let n = 0; n < 8 && (await world(0))?.menu?.sel !== 'emote:wave'; n++) { await key('ArrowDown'); await sleep(80); }
+      log('menu at', JSON.stringify((await world(0))?.menu));
       await sleep(200);
       await shot('06-menu-wave', 0);
       await ev(0, `(() => { const f = document.querySelector('.console-screen iframe'); f.contentWindow.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); })()`);
@@ -1378,6 +1410,17 @@ async function main() {
     const stats = await Promise.all(profiles.map((_, i) => ev(i, 'JSON.stringify(window.__slWorld?.stats || null)')));
     log('stats', stats.join(' '));
     writeFileSync(join(out, 'result.json'), JSON.stringify({ runId, states: st, stats: stats.map((s) => JSON.parse(s)), menu: m }, null, 2));
+    if (args.includes('--why')) {
+      // the switch is never left out: B goes away – A's switch stays, greyed, and says why (shared/worldwhy.mjs)
+      wins[1].destroy();
+      servers[1].kill();
+      const why = await until('A’s switch says why', async () => ev(0, "document.querySelector('.world-why')?.textContent || null"), 120000).catch(() => null);
+      log('switch after B left', JSON.stringify({ why, off: await ev(0, "!!document.querySelector('.world-toggle.is-off')") }));
+      // (a dialog over the page – closed, not answered: the screenshot shows the switch)
+      await ev(0, "document.querySelectorAll('dialog[open] .modal-x').forEach((b) => b.click()); true").catch(() => null);
+      await sleep(300);
+      await shot('08-switch-why', 0);
+    }
     finish(0);
   } catch (e) {
     console.error(e);

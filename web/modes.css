@@ -1,0 +1,131 @@
+/* Challenge modes (web/views/modes.mjs): the wizard's step and the board's rules, the in-run chips, markers, the shared
+   spin and the blame verdict. Only the app's tokens (styles.css :root and what themes and skins redefine), so every
+   colour scheme and souldew+ skin carries over. */
+
+/* ---- icons ---- */
+.mm-ico { display: inline-grid; place-items: center; flex: none; color: var(--ink-3); transition: color .15s; }
+.is-on .mm-ico, .mm-ico.is-on { color: var(--mi-on, var(--ink)); }
+.mm-ico svg, svg.mi { display: block; }
+
+/* ---- the step ---- */
+.mm-head { gap: 10px; align-items: center; }
+.mm-head h2, .mm-head h3 { margin: 0; }
+.mm-count { color: var(--ink-3); }
+.mm-count.ok { color: var(--ok-ink); }
+.mm-intro { max-width: 72ch; margin: 0; }
+.ml { display: flex; flex-direction: column; border-radius: var(--r-l); border: 1px solid var(--edge); overflow: hidden; container-type: inline-size; }
+.ml-item + .ml-item { border-top: 1px solid var(--edge); }
+.ml-item.is-on { background: color-mix(in srgb, var(--shell-3) 60%, transparent); }
+.ml-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto auto; align-items: center; gap: 14px; padding: 14px 16px; }
+.ml-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ml-text b { font-weight: 600; }
+.mm-na { margin-top: 2px; }
+.ml-item.blocked .ml-text b { color: var(--ink-2); }
+.ml-more { color: var(--ink-3); white-space: nowrap; }
+.ml-more[aria-expanded="true"] { color: var(--ink-2); }
+.mm-chev { transition: transform .15s; position: relative; top: 1px; }
+.mm-chev.open { transform: rotate(180deg); }
+.ml-switch { padding: 6px 4px; }
+.ml-switch .world-switch { transform: scale(1.25); }
+.ml-switch.locked { cursor: default; opacity: .55; }
+.ml-drawer { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 14px 24px; padding: 2px 16px 18px 62px; align-items: start; }
+.ml-drawer.has-set { grid-template-columns: 112px minmax(0, 1fr) minmax(0, 1.25fr); }
+.ml-set { display: grid; gap: 10px; align-content: start; padding-top: 4px; }
+.ml-how { display: grid; gap: 10px; align-content: start; }
+.mm-set-row { gap: 10px; align-items: center; }
+.mm-set-row .num-in { width: 72px; }
+.mm-how { margin: 0; padding-left: 18px; display: grid; gap: 5px; }
+.mm-how li + li { margin-top: 0; }
+@container (max-width: 720px) {
+  .ml-drawer, .ml-drawer.has-set { grid-template-columns: 96px minmax(0, 1fr); padding-left: 16px; }
+  .ml-drawer.has-set .ml-how { grid-column: 1 / -1; }
+  .ml-row { grid-template-columns: 28px minmax(0, 1fr) auto; }
+  .ml-row .ml-more { grid-column: 2; grid-row: 2; justify-self: start; margin-left: -10px; }
+  .ml-row .ml-switch { grid-column: 3; grid-row: 1; }
+}
+
+/* the handheld's screen with the mode's big icon */
+.ms-screen { position: relative; display: grid; place-items: center; height: 96px; border-radius: var(--r-m); background: var(--lcd-1); color: var(--lcd-4); overflow: hidden;
+  box-shadow: inset 0 2px 6px #0009; --mi-accent: var(--lcd-5); }
+.is-on .ms-screen { color: var(--lcd-5); --mi-accent: var(--lcd-4); }
+.ms-screen::after { content: ''; position: absolute; inset: 0; pointer-events: none; background: repeating-linear-gradient(0deg, #00000022 0 1px, transparent 1px 3px); }
+
+.mm-blame { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: var(--r-m); background: var(--sk-well, #15141a); border: 1px solid var(--sk-line, #0d0c10); }
+.mm-blame p { margin: 0; }
+.mm-old { margin: 0; }
+
+/* ---- in-run: the board ---- */
+.mm-run-modes { gap: 8px; align-items: center; }
+.mm-run-chip { font: inherit; font-size: 12.5px; padding: 3px 10px; gap: 6px; color: var(--ink); }
+.mm-run-chip svg { color: var(--mi-on); }
+.mm-run-chip .faint { margin-left: 2px; }
+button.mm-run-chip { cursor: pointer; }
+button.mm-run-chip:hover { border-color: var(--edge-hi); }
+.mm-mark { position: absolute; right: -8px; top: -6px; z-index: 1; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; background: var(--shell);
+  border: 1px solid var(--edge-hi); color: var(--ink); box-shadow: 0 2px 6px #0007; --mi-accent: var(--warn); }
+.mm-mark.roulette { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 60%, var(--edge)); --mi-accent: var(--ink); }
+.mm-marks { position: relative; display: inline-grid; flex: none; }
+.mm-marks .mm-mark { width: 18px; height: 18px; right: -7px; top: -6px; }
+.mm-mark + .mm-mark { right: 14px; }
+.mm-marks .mm-mark + .mm-mark { right: 10px; }
+.pm.mm-chosen, .gm.mm-chosen { border-color: color-mix(in srgb, var(--warn) 55%, var(--edge)); }
+.pair-row.mm-pick .strand, .group-row.mm-pick .strand { stroke: var(--warn) !important; }
+.mm-rs svg { color: var(--mi-on); }
+.mm-rs { gap: 5px; }
+.mm-rs.mm-boss-now { color: var(--bad-ink); border-color: color-mix(in srgb, var(--cir) 55%, var(--edge)); }
+.mm-chosen { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--warn) 55%, transparent); }
+.mm-tag-pick { color: var(--warn-ink); }
+.mm-status { display: grid; gap: 8px; padding-top: 4px; }
+.mm-status p { margin: 0; }
+.mm-status .row { gap: 8px; }
+
+/* ---- the shared spin ---- */
+.mm-live { color: var(--ink-2); gap: 6px; }
+.mm-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--tri); box-shadow: 0 0 6px var(--tri); }
+.mm-spin-sub { margin: 0; }
+.mm-wheel-wrap { position: relative; display: grid; place-items: center; padding: 18px 0 6px; }
+.mm-pointer { position: absolute; top: 4px; left: 50%; transform: translateX(-50%); z-index: 2; filter: drop-shadow(0 2px 0 #0008); }
+.wheel { display: block; max-width: 100%; height: auto; }
+.wheel .wrim { fill: var(--shell); stroke: var(--edge-hi); stroke-width: 2; }
+.wheel .wspin { transform-box: view-box; }
+.wheel .wseg.a { fill: var(--shell-3); }
+.wheel .wseg.b { fill: var(--shell-4); }
+.wheel .wseg.ty { fill: color-mix(in srgb, var(--tc) 38%, var(--shell-3)); }
+.wheel .wseg.win { fill: color-mix(in srgb, var(--warn) 30%, var(--shell-3)); transition: fill .3s; }
+.wheel .wsep { stroke: var(--edge); stroke-width: 2; }
+.wheel .whub { fill: var(--shell-2); stroke: var(--edge-hi); stroke-width: 2; }
+.wheel .wtype { font: 600 13px var(--font-body); fill: var(--ink); text-anchor: middle; dominant-baseline: middle; }
+.wheel image { image-rendering: pixelated; }
+.mm-result { text-align: center; display: grid; gap: 4px; opacity: 0; transform: translateY(6px); transition: opacity .35s, transform .35s; min-height: 64px; }
+.mm-spin.done .mm-result { opacity: 1; transform: none; }
+.mm-result p { margin: 0; }
+.mm-result-name { font-size: 22px; color: var(--warn-ink); }
+
+/* ---- the blame verdict ---- */
+.mm-verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; align-items: stretch; }
+.mm-who { display: grid; justify-items: start; align-content: start; gap: 2px; padding: 14px 16px; border-radius: var(--r-l); background: var(--shell-3); border: 1px solid var(--edge);
+  box-shadow: inset 3px 0 0 var(--acc, var(--edge-hi)); }
+.mm-who.most { border-color: color-mix(in srgb, var(--warn) 50%, var(--edge)); }
+.mm-big { font-size: 40px; line-height: 1.1; }
+.mm-tally { display: flex; gap: 4px; margin-top: 6px; height: 18px; flex-wrap: wrap; }
+.mm-tally i { width: 3px; height: 18px; background: var(--ink-2); border-radius: 1px; }
+.mm-tally i.x { width: 10px; background: none; border-bottom: 2px solid var(--ink-2); transform: skewY(-35deg); height: 12px; }
+.mm-most { margin-top: 8px; color: var(--warn-ink); }
+.mm-line { margin: 0; }
+.mm-blame-card { display: grid; gap: 12px; margin-top: 4px; }
+/* in the run-over notice (a centred column): the full width, so the players sit side by side */
+.run-over .mm-blame-card { justify-self: stretch; text-align: start; }
+.run-over .mm-blame-card .mm-line { text-align: center; }
+/* in the board's banner of an ended run: under its line and buttons, the full width, a bit smaller */
+.run-banner .mm-blame-card { flex-basis: 100%; margin-top: 2px; padding-top: 12px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.mm-blame-card.compact { gap: 10px; }
+.mm-blame-card.compact .mm-head h3 { font-size: 15px; margin: 0; }
+.mm-blame-card.compact .mm-who { padding: 10px 14px; }
+.mm-blame-card.compact .mm-big { font-size: 28px; }
+.mm-blame-card.compact .mm-tally { height: 14px; margin-top: 4px; }
+.mm-blame-card.compact .mm-tally i { height: 14px; }
+.mm-blame-card.compact .mm-tally i.x { height: 9px; }
+.mm-blame-card.compact .mm-most { margin-top: 6px; }
+.mm-blame-card .mm-head svg { color: var(--ink-2); --mi-accent: var(--warn); }
+
+@media (prefers-reduced-motion: reduce) { .mm-chev, .mm-result, .mm-ico, .wheel .wseg.win { transition: none; } }
