@@ -1,6 +1,7 @@
 // Which file on this computer plays each seat of a link session (docs/MULTIPLAYER.md › "Saves, ROMs and the tracker").
 // ROMs never travel: every seat's game must be here, byte-identical (SHA-1) to the one that seat's player plays.
-//   1. the run's own build for that slot (randomized / patched runs build every player's game from the same seed),
+//   1. the run's own build for that slot (randomized / patched runs build every player's game from its seat's seed –
+//      a randomized seat played with the pair's other title is built from a copy of that title: seatBase),
 //   2. any other build of the run with that SHA-1 (a plain run where both play the same file: my own copy),
 //   3. a file the player picked for it earlier ("Pick your copy of FireRed", remembered per SHA-1 in the run folder),
 //   4. a library ROM with the partner's CRC32 (plain runs only – the CRC comes with the partner's SHA-1), confirmed by
@@ -9,7 +10,8 @@
 import { existsSync, statSync, readFileSync, mkdirSync } from 'node:fs';
 import { join, basename, extname } from 'node:path';
 import { createHash } from 'node:crypto';
-import { needsIdenticalRom, baseRomsFor } from '../../shared/restart.mjs';
+import { needsIdenticalRom, baseRomsFor, pairRandoOk, builtGameOf } from '../../shared/restart.mjs';
+import { pairMate } from '../../shared/pair-titles.mjs';
 import { writeFileAtomic } from './fsutil.mjs';
 
 const PICKS = 'link-roms.json';
@@ -38,14 +40,52 @@ function buildSha1(manifest, slot, path, opts) {
 /**
  * What this computer says about its own seat `slot`: the file, its SHA-1 and – for a plain run, where the file is the
  * library ROM as it is – its CRC32 (lets partners find their copy of it in their library without hashing everything).
+ * A randomized original also says what the seat is built from (`base`: { game, crc } – the catalog id and its base
+ * ROM's CRC32): a partner who plays the pair's other title builds this seat from their own copy of that release.
  */
 export function ownSeat(manifest, slot, runFile, opts = {}) {
   const name = manifest?.outputs?.[slot]?.rom;
   const path = typeof name === 'string' ? runFile(manifest.id, name) : null;
   const sha1 = path ? buildSha1(manifest, slot, path, opts) : null;
-  if (!sha1) return { path: null, sha1: null, crc: null };
+  if (!sha1) return { path: null, sha1: null, crc: null, base: null };
   const crc = !needsIdenticalRom(manifest) && manifest.base?.crc ? String(manifest.base.crc).toUpperCase() : null;
-  return { path, sha1, crc };
+  return { path, sha1, crc, base: seatBaseOf(manifest, slot) };
+}
+
+/** What a randomized original's seat is built from: { game, crc } (ownSeat), else null. */
+export function seatBaseOf(manifest, slot) {
+  if (!pairRandoOk(manifest)) return null;
+  const game = builtGameOf(manifest, slot);
+  const crc = String(manifest.outputs?.[slot]?.baseCrc || manifest.base?.crc || '').toUpperCase();
+  return game ? { game, crc: /^[0-9A-F]{8}$/.test(crc) ? crc : null } : null;
+}
+
+/**
+ * Does this computer play its own world off the host's base ROM (a randomized own-world run joined with another
+ * release or the pair's other title – build.mjs `hostBase`)? Then a partner's souldew that doesn't announce what its
+ * seat is built from (before this version) would build this computer's seat from the host's game – the link can't work.
+ */
+export function offHostBase(manifest) {
+  const h = manifest?.hostBase;
+  if (!h || !pairRandoOk(manifest)) return false;
+  const crc = String(manifest.base?.crc || '').toUpperCase();
+  return (manifest.game?.id || null) !== (h.game || null) || crc !== String(h.crc || '').toUpperCase();
+}
+
+/**
+ * A partner's announced `base` ({ game, crc }) as far as this run takes it: the run's own title or the other title of
+ * its pair (a randomized original only), a CRC32 of 8 hex digits or none (a 3DS game) – else null (the run's own base).
+ * `rootOf` maps a catalog id to its main game.
+ */
+export function cleanSeatBase(manifest, base, rootOf = (id) => id) {
+  if (!pairRandoOk(manifest) || !base || typeof base !== 'object') return null;
+  const game = typeof base.game === 'string' && /^[a-z0-9-]{1,64}$/.test(base.game) ? base.game : null;
+  const crc = typeof base.crc === 'string' && /^[0-9a-f]{8}$/i.test(base.crc) ? base.crc.toUpperCase() : null;
+  const own = manifest.game?.id ? rootOf(manifest.game.id) : null;
+  if (!game || !own) return null;
+  const root = rootOf(game);
+  if (root !== own && pairMate(own) !== root) return null;
+  return { game, crc };
 }
 
 /** The files picked for partners' games in this run: { sha1: { path } }. */
@@ -122,14 +162,31 @@ export function extractTarget(dir, rom) {
 }
 
 /**
- * The build request that makes partner `slot`'s game on this computer (a randomized or patched run joined before
- * every player's game was built here): the run's own settings and seeds, only that slot. Throws (.code) when the base
- * ROM or the patch isn't in the library.
+ * The library ROM a partner's seat is built from: with `seatBase` (cleanSeatBase – the partner plays the pair's other
+ * title, or says which release their seat is built from) a copy of exactly that release (a 3DS game: that title), else
+ * the run's own base ROM. null when there's none.
  */
-export function partnerBuildRequest(manifest, slot, { roms = [], patches = [] } = {}) {
+export function seatRomFor(manifest, roms = [], seatBase = null, rootOf = (id) => id) {
+  const own = manifest.game?.id ? rootOf(manifest.game.id) : null;
+  if (seatBase && (rootOf(seatBase.game) !== own || seatBase.crc)) {
+    const plain = (r) => !r.hackId && !r.customHack;
+    if (seatBase.crc) return roms.find((r) => plain(r) && String(r.crc || '').toUpperCase() === seatBase.crc) || null;
+    return roms.find((r) => plain(r) && r.system === manifest.game?.system && r.gameId && rootOf(r.gameId) === rootOf(seatBase.game)) || null;
+  }
   const fits = baseRomsFor(manifest, roms);
-  const rom = fits.find((r) => manifest.game?.id && r.gameId === manifest.game.id) || fits[0];
+  return fits.find((r) => manifest.game?.id && r.gameId === manifest.game.id) || fits[0] || null;
+}
+
+/**
+ * The build request that makes partner `slot`'s game on this computer (a randomized or patched run joined before
+ * every player's game was built here, or a partner who plays the pair's other title): the run's own settings and
+ * seeds, only that slot – from that partner's edition (`seatBase`, cleanSeatBase) when given. Throws (.code) when the
+ * base ROM or the patch isn't in the library. `titleOf(gameId)`: a catalog title (the file's name).
+ */
+export function partnerBuildRequest(manifest, slot, { roms = [], patches = [] } = {}, { seatBase = null, rootOf = (id) => id, titleOf = () => null } = {}) {
+  const rom = seatRomFor(manifest, roms, seatBase, rootOf);
   if (!rom) throw Object.assign(new Error('The game of this run is not in your library'), { code: 'no-rom' });
+  const other = !!(seatBase && rootOf(seatBase.game) !== rootOf(manifest.game?.id || ''));
   let patch = null;
   if (manifest.patch) {
     patch = patches.find((p) => manifest.patch.sha1 && p.sha1 === manifest.patch.sha1)
@@ -140,7 +197,8 @@ export function partnerBuildRequest(manifest, slot, { roms = [], patches = [] } 
   return {
     runId: manifest.id, romId: rom.id, patchId: patch?.id || null, values: r.values || {}, randomize: r.enabled !== false,
     seeds: r.seeds || {}, sharedSeed: !!r.sharedSeed, players: manifest.players, name: manifest.name, mode: manifest.mode,
-    buildFor: [slot], expectedOutputs: manifest.expectedOutputs || null, gameId: manifest.game?.id || null,
-    hackId: manifest.game?.hackId || null, hackName: manifest.game?.hackName || undefined,
+    buildFor: [slot], expectedOutputs: manifest.expectedOutputs || null, gameId: other ? rootOf(seatBase.game) : manifest.game?.id || null,
+    hackId: manifest.game?.hackId || null, hackName: manifest.game?.hackName || undefined, partnerSeat: true,
+    ...(other && titleOf(rootOf(seatBase.game)) ? { gameTitle: titleOf(rootOf(seatBase.game)) } : {}),
   };
 }

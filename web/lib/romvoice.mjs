@@ -202,6 +202,15 @@ export class RomVoice {
     this.old = null; // the Play fading out { play, left, len }
     this.xf = 0; // samples of crossfade left
     this.xlen = 0;
+    // The level per track (id → factor or null): the turbo mixer measures how loud the game plays the track at 1× (its
+    // own mix: music volume, the sound effects' headroom) and matches the voice to it (turboaudio.mjs LevelMatch).
+    this.gainOf = null;
+  }
+
+  /** The level track `id` plays at (1: as the file has it). */
+  levelOf(id) {
+    const g = this.gainOf?.(id);
+    return Number.isFinite(g) && g > 0 ? g : 1;
   }
 
   /** A track's data from the page: { id, kind: 'cstm', file, info } or { id, kind: 'pcm', l, r, rate, loop }. */
@@ -264,8 +273,18 @@ export class RomVoice {
     this.xf = 0;
   }
 
-  /** Adds n samples × `gain` (the mixer's fade, from → to over the block) to outL/outR. */
-  render(outL, outR, n, from = 1, to = from) {
+  /**
+   * Adds n samples × `gain` (the mixer's fade, from → to over the block) to outL/outR – each track at its level
+   * (levelOf; `raw`: as the file has it, for the mixer's measurement).
+   */
+  render(outL, outR, n, from = 1, to = from, raw = false) {
+    const lv = (p) => {
+      if (!p) return [0, 0];
+      const k1 = raw ? 1 : this.levelOf(p.id);
+      const k0 = raw ? 1 : (p.k ?? k1);
+      if (!raw) p.k = k1; // (a new measurement glides in over the block)
+      return [k0, k1];
+    };
     const o = this.old;
     if (o && this.xf > 0) {
       // equal-power crossfade, in block steps (the curve per block: ≤ 128 samples – smooth enough at 32 kHz)
@@ -273,12 +292,15 @@ export class RomVoice {
       const k = Math.min(n, this.xf);
       this.xf -= k;
       const t1 = 1 - this.xf / this.xlen;
-      o.play.add(outL, outR, n, Math.cos((t0 * Math.PI) / 2) * from, Math.cos((t1 * Math.PI) / 2) * to);
-      this.cur?.add(outL, outR, n, Math.sin((t0 * Math.PI) / 2) * from, Math.sin((t1 * Math.PI) / 2) * to);
+      const [a0, a1] = lv(o.play);
+      const [b0, b1] = lv(this.cur);
+      o.play.add(outL, outR, n, Math.cos((t0 * Math.PI) / 2) * from * a0, Math.cos((t1 * Math.PI) / 2) * to * a1);
+      this.cur?.add(outL, outR, n, Math.sin((t0 * Math.PI) / 2) * from * b0, Math.sin((t1 * Math.PI) / 2) * to * b1);
       if (this.xf <= 0) this.old = null;
       return;
     }
-    this.cur?.add(outL, outR, n, from, to);
+    const [k0, k1] = lv(this.cur);
+    this.cur?.add(outL, outR, n, from * k0, to * k1);
   }
 }
 

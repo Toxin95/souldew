@@ -3,9 +3,13 @@
 // in dist/): hashes the DMG, the Windows installer and the AppImage, writes the update feed latest.json (one feed for
 // all platforms) and prints the `gh release create` command. It does not upload anything itself.
 //
-// Usage: npm run release -- [--notes "text" | --notes-file file] [--repo owner/name] [--dmg path] [--win-exe path | --no-win]
-//                           [--appimage path | --no-linux] [--deb path] [--min-version x.y.z] [--out dir] [--key file]
+// Usage: npm run release -- [--notes "text" | --notes-file file] [--repo owner/name] [--dmg path] [--dmg-x64 path | --no-mac-x64]
+//                           [--win-exe path | --no-win] [--appimage path | --no-linux] [--deb path] [--min-version x.y.z]
+//                           [--out dir] [--key file]
 // Without --notes/--notes-file the notes come from the "## <version>" section of CHANGELOG.md.
+// --dmg is the Apple Silicon DMG (the feed's top level – every Mac app before the Intel build reads only that); the
+// Intel DMG (`npm run dist:mac-signed -- --arch x64`) goes into the feed as assets['darwin-x64'] – picked up from
+// dist/souldew-<version>-x64.dmg when it is there. Intel apps update only from that entry, never from the arm64 DMG.
 // Without --win-exe the installer is picked up from dist/souldew-<version>-win-x64-setup.exe when it is there; likewise
 // dist/souldew-<version>-linux-x86_64.AppImage and dist/souldew-<version>-linux-amd64.deb. The .deb is only uploaded –
 // it isn't in the feed, because a package installed as root can't replace itself (those apps link to the release page).
@@ -62,11 +66,11 @@ export function loadReleaseKey(keyPath, expectedPublicKey) {
 }
 
 /**
- * The unsigned feed: the DMG at the top level (all that souldew ≤ 2.0 reads), every other platform under `assets`.
- * dmg / win / linux: { sha256, size } of the files as they will be uploaded (named dmgAssetName / winAssetName /
- * linuxAssetName – the AppImage).
+ * The unsigned feed: the arm64 DMG at the top level (all that souldew ≤ 2.0 reads), every other platform under `assets`
+ * (the Intel Mac's DMG as 'darwin-x64'). dmg / macX64 / win / linux: { sha256, size } of the files as they will be
+ * uploaded (named dmgAssetName(version) / dmgAssetName(version, 'x64') / winAssetName / linuxAssetName – the AppImage).
  */
-export function buildFeed({ version, notes, repo, dmg, win = null, linux = null, minVersion = null, pubDate = new Date().toISOString() }) {
+export function buildFeed({ version, notes, repo, dmg, macX64 = null, win = null, linux = null, minVersion = null, pubDate = new Date().toISOString() }) {
   const base = `https://github.com/${repo}/releases/download/v${version}`;
   const feed = validateFeed({
     version,
@@ -80,18 +84,19 @@ export function buildFeed({ version, notes, repo, dmg, win = null, linux = null,
     assets: {
       ...(win ? { 'win32-x64': { name: winAssetName(version), url: `${base}/${winAssetName(version)}`, sha256: win.sha256, size: win.size } } : {}),
       ...(linux ? { 'linux-x64': { name: linuxAssetName(version), url: `${base}/${linuxAssetName(version)}`, sha256: linux.sha256, size: linux.size } } : {}),
+      ...(macX64 ? { 'darwin-x64': { name: dmgAssetName(version, 'x64'), url: `${base}/${dmgAssetName(version, 'x64')}`, sha256: macX64.sha256, size: macX64.size } } : {}),
     },
   });
   if (!Object.keys(feed.assets).length) delete feed.assets;
   return Object.fromEntries(Object.entries(feed).filter(([, v]) => v !== null));
 }
 
-const FLAGS = new Set(['init-key', 'no-win', 'no-linux']);
+const FLAGS = new Set(['init-key', 'no-win', 'no-linux', 'no-mac-x64']);
 
-function args(argv) {
+export function args(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i++) {
-    const m = /^--([a-z-]+)(?:=(.*))?$/.exec(argv[i]);
+    const m = /^--([a-z0-9-]+)(?:=(.*))?$/.exec(argv[i]); // (digits: --dmg-x64, --no-mac-x64)
     if (!m) throw new Error(`Unknown argument: ${argv[i]}`);
     if (FLAGS.has(m[1]) && m[2] === undefined) {
       out[m[1]] = true;
@@ -167,6 +172,14 @@ Apps built from now on only install updates signed with this key.`);
   const product = pkg.build?.productName || pkg.name;
   const dmg = resolve(a.dmg || join(root, 'dist', `${product}-${version}-arm64.dmg`));
   if (!existsSync(dmg)) throw new Error(`DMG not found: ${dmg}\nRun \`npm run dist\` first (after raising "version" in package.json).`);
+  const x64Default = join(root, 'dist', dmgAssetName(version, 'x64'));
+  const dmgX64 = a['no-mac-x64'] ? null : a['dmg-x64'] ? resolve(a['dmg-x64']) : existsSync(x64Default) ? x64Default : null;
+  if (dmgX64 && !existsSync(dmgX64)) throw new Error(`Intel DMG not found: ${dmgX64}`);
+  if (dmgX64 && resolve(dmgX64) === resolve(dmg)) throw new Error('--dmg and --dmg-x64 are the same file');
+  if (!dmgX64 && !a['no-mac-x64']) {
+    console.warn(`Warning: no Intel Mac DMG (${show(x64Default)}) – Intel Macs won't offer this update.
+  Build it with \`npm run dist:mac-signed -- --arch x64\`, or pass --dmg-x64 path (--no-mac-x64 silences this).`);
+  }
   const winDefault = join(root, 'dist', winAssetName(version));
   const winExe = a['no-win'] ? null : a['win-exe'] ? resolve(a['win-exe']) : existsSync(winDefault) ? winDefault : null;
   if (winExe && !existsSync(winExe)) throw new Error(`Windows installer not found: ${winExe}`);
@@ -194,10 +207,11 @@ Apps built from now on only install updates signed with this key.`);
   const out = resolve(a.out || join(root, 'dist', `release-${version}`));
   mkdirSync(out, { recursive: true });
   const mac = await stage(dmg, out, dmgAssetName(version));
+  const macX64 = dmgX64 ? await stage(dmgX64, out, dmgAssetName(version, 'x64')) : null;
   const win = winExe ? await stage(winExe, out, winAssetName(version)) : null;
   const linux = appImage ? await stage(appImage, out, linuxAssetName(version)) : null;
   const debPkg = deb ? await stage(deb, out, debAssetName(version)) : null;
-  let clean = buildFeed({ version, notes: unwrapNotes(notes), repo, dmg: mac, win, linux, minVersion: a['min-version'] || null });
+  let clean = buildFeed({ version, notes: unwrapNotes(notes), repo, dmg: mac, macX64, win, linux, minVersion: a['min-version'] || null });
   if (signing) {
     clean = signFeed(clean, signing.key);
     verifyFeedSignature(JSON.parse(JSON.stringify(clean)), signing.publicKey); // exactly what the apps will do
@@ -206,8 +220,8 @@ Apps built from now on only install updates signed with this key.`);
   writeFileSync(join(out, 'notes.md'), notes + '\n');
 
   const feedUrl = feedUrlFrom({ ...pkg.updates, repo });
-  const assets = [mac, win, linux, debPkg].filter(Boolean);
-  const platforms = ['macOS', win && 'Windows', linux && 'Linux'].filter(Boolean).join(' + ');
+  const assets = [mac, macX64, win, linux, debPkg].filter(Boolean);
+  const platforms = [macX64 ? 'macOS (Apple Silicon + Intel)' : 'macOS', win && 'Windows', linux && 'Linux'].filter(Boolean).join(' + ');
   console.log(`
 Update ${version} is ready in ${show(out)}:
 ${assets.map((x) => `  ${x.name}  ${(x.size / 1024 / 1024).toFixed(1)} MB\n  sha256 ${x.sha256}`).join('\n')}

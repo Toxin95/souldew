@@ -94,7 +94,7 @@ envelope       one per file, made by the service per account at download time:
 - *Previews.* A preview pack is just another signed manifest (stylesheets + images ≤ 512 px, no `contents.json`) with
   a key for that preview only – no second container format.
 
-**Files:** `contents.json`, `banners.json` (recipes as data, nameplate windows included), `skins/<id>.css` (colour only today; the format still allows `url('pack:fonts/…')` / `pack:assets/…` with `fonts/*.woff2`, `assets/*.svg`), `frames.mjs` (the part that must stay code: per-pixel recipe functions), `handheld/*` (the wraps, the stickers' atlas and the souldew+ launch looks – see Free vs. pack). Preview pack: `skins/<id>.css` (the service would also take `fonts/*.woff2` and `assets/*.png` ≤ 512 px, but the colour skins need neither).
+**Files:** `contents.json`, `banners.json` (recipes as data, nameplate windows included), `skins/<id>.css` (colour only today; the format still allows `url('pack:fonts/…')` / `pack:assets/…` with `fonts/*.woff2`, `assets/*.svg`), `frames.mjs` (the frame recipes as code: per-pixel recipe functions), `frames/<id>.json` (the same frames **baked** into plain data – see below), `handheld/*` (the wraps, the stickers' atlas and the souldew+ launch looks – see Free vs. pack). Preview pack: `skins/<id>.css` (the service would also take `fonts/*.woff2` and `assets/*.png` ≤ 512 px, but the colour skins need neither).
 
 **Verification order (`openPack`):**
 1. Ed25519 over the manifest bytes against a pinned key (`pack/keys.mjs`: the owner's production key – the local server checks it too before it downloads anything; a dev key only when the local server offers one – `SLS_PLUS_DEV_PACK`, or `SLS_PLUS_DEV_KEY` with a service on this computer, never in a packaged build).
@@ -106,6 +106,22 @@ Only then is anything used.
 ## Where code from a pack runs (`sandbox.mjs`)
 
 `frames.mjs` runs in a **module worker inside a sandboxed iframe** (`/cosmetics-sandbox.html`, `sandbox="allow-scripts"` – an opaque origin; its own CSP has `connect-src 'none'`, no images, styles or fonts). Pack code there can't call the local API (the server refuses `Origin: null`, and the app window's secret cookie is never sent from there), can't read the page, its storage or the account, and has no network. The worker's imports are rewritten (`'@cosmetics/…'`) to the app's public engine modules (served with CORS for this). Canvases never cross into the sandbox: the page keeps them, the worker draws into stand-ins (`canvas-proxy.mjs`) and sends the pictures back as ImageData through the iframe's relay (`sandbox-frame.js`). Nothing from a pack ever runs in the Node / main process: the local server only checks the manifest signature, stores, serves and wipes the encrypted envelopes (`server/lib/pluspack.mjs`).
+
+### Baked frames: the premium frames without running pack code (`frames/bake.mjs`)
+
+A client that may not run downloaded code (the iPhone app – App Store guideline 2.5.2) draws the premium frames from
+`frames/<id>.json` instead. `scripts/plus-dev-pack.mjs` bakes them when it writes the pack source: it imports
+`frames.mjs` exactly as the worker runs it, and every layer that carries code (`paint`, `live`, `draw`, a ring's `fn`, a
+flame's `weight` / `keep`, a fall's `zone`, a stamp's computed position) is run through the app's own engine for every
+avatar grid `frames/sizing.mjs` can ask for at the baked device ratios (`--frame-dprs`, default 2,3: 20 grids) and every
+frame of the loop, then replaced by a `baked` layer (`engine/parts.mjs`) – the static pixels in the order the code put
+them and the pixels it changed per frame, as short strings (`engine/baked.mjs`). Data layers stay as they are. The
+engine draws a baked recipe on its frame grid (frame ⌊t·fps⌋ mod frames at t = f / fps, the still time on its own frame;
+`core.mjs bakedTime`) – the same pixels as the code at those times (`test/cosmetics-baked.test.mjs` compares every
+frame, size, still and intro step: 0 pixels differ). A grid that wasn't baked is drawn at the nearest baked one, scaled
+to the box. The page checks the files (`cleanBaked`: JSON only, known layer types, nothing code-shaped) and hands them
+to the frames worker as a message (`{ op: 'recipes' }`) – data, never module text. The desktop keeps running the
+verified `frames.mjs` in the sandbox; the baked files are used where there is no module (the iPhone app drops it).
 
 Skin CSS is injected as a `<style>` (allowed by `style-src 'unsafe-inline'`). Fonts and art become `data:` URLs (allowed by `font-src` / `img-src data:`). Banner recipes are plain data, run by the public engine on the main thread.
 
@@ -177,5 +193,6 @@ localStorage['sl-plus-dev-preview'] = '1'      # try the non-member flow (previe
 | `test/cosmetics-cache.test.mjs` | The server cache (SSRF allow-list, small updates, grace, wipe) and the client lifecycle (member, signed out, expired, key changed, offline grace, bad signature, damaged download, live preview). |
 | `test/cosmetics-skins.test.mjs` | Apply, preview and revert; pending wishes; losing the membership; `data:` asset inlining. |
 | `test/cosmetics-runtime.test.mjs` | Draw, pause off-screen, reduced motion, worker wiring, destroy without leaks. |
+| `test/cosmetics-baked.test.mjs` | Baked frames: every code layer kind, the free frames and (with the design sources next to the checkout, or `SLS_PLUS_DESIGN`) every souldew+ frame drawn from data pixel for pixel like the code; the data format; what a client keeps; the worker host. |
 | `test/cosmetics-sandbox.test.mjs` | Real Chromium: pack code in the sandboxed iframe reaches no API, no config, no network – and its frame still paints. |
 | `test/skin-proof.test.mjs` | Every skin on 11 real app views in Electron, comparing element boxes, text and generated text with classic. Needs a pack: set `SLS_PLUS_PROOF_PACK`, or have the design folder next to the checkout. |

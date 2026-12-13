@@ -15,7 +15,7 @@ import {
   useAccount, useFriends, useInvites, useCatalog, accentHex, addFriend, answerRequest, cancelRequest, removeFriend, blockUser, report, askToJoin, profileOf,
 } from '../lib/account.mjs';
 import { inviteFriends, letIn, allowFriend, declineFriend, cancelInvite, useHostedInvites, declineInvite, freeSeats, seatsLeft } from '../lib/friendinvite.mjs';
-import { shortTitle } from '../lib/friendpresence.mjs';
+import { shortTitle, gameByTitle } from '../lib/friendpresence.mjs';
 import { coverOf } from './library.mjs';
 import { takenSlots } from './invitecode.mjs';
 import { Avatar, presenceText, canAskToJoin, Badges, CodeChip, TitlePlate, achTitle } from './social.mjs';
@@ -25,7 +25,8 @@ import { FindPartnerLink } from './findpartner.mjs';
 /** The cover of a game a friend plays (by its short title – presence carries no ids). */
 export function coverForTitle(library, title) {
   if (!title) return null;
-  const g = (catalog().games || []).find((x) => !x.variantOf && shortTitle({ gameId: x.id }) === title);
+  // short ("Emerald") or full names ("Pokémon Emerald") – the run history's covers were empty boxes for full ones
+  const g = gameByTitle(catalog().games, title);
   return g ? coverOf(library, { gameId: g.id }) : null;
 }
 

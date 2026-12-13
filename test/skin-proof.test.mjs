@@ -62,7 +62,7 @@ test('skins never change a box or a text on the real app views', { skip, timeout
     assert.equal(b.status, 0, b.stderr);
   }
   const data = mkdtempSync(join(tmpdir(), 'souldew-proof-data-'));
-  writeFileSync(join(data, 'config.json'), JSON.stringify({ onboarded: true, lang: 'en', playerName: 'Proof', bootAnimation: false, nagOff: true }));
+  writeFileSync(join(data, 'config.json'), JSON.stringify({ onboarded: true, lang: 'en', playerName: 'Proof', bootAnimation: false, nagOff: true, usageAsk: { answer: 'no' } }));
   const out = join(data, 'proof.json');
   const electron = (await import('electron')).default;
   const r = spawnSync(electron, [join(ROOT, 'test', 'fixtures', 'skin-proof-runner.mjs'), out], {

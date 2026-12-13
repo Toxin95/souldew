@@ -4,8 +4,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { glassCoat, GLASS_COAT, GLASS_COAT_MIN, warmAudio, resetAudioWarm, afterHandover, pixelRatioFor, PIXEL_BUDGET, CLEAR_BUDGET, budgetFor, settle, SETTLE_MAX } from '../web/lib/handheld/steady.mjs';
-import { frameStats, traceWanted } from '../web/lib/handheld/launchtrace.mjs';
+import { glassCoat, GLASS_COAT, GLASS_COAT_MIN, warmAudio, resetAudioWarm, afterHandover, pixelRatioFor, PIXEL_BUDGET, CLEAR_BUDGET, budgetFor, settle, SETTLE_MAX, holdSettle, HOLD_SETTLE_MAX, primeAudio } from '../web/lib/handheld/steady.mjs';
+import { frameStats, traceWanted, startTrace } from '../web/lib/handheld/launchtrace.mjs';
 
 const src = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
@@ -148,4 +148,83 @@ test('the trace is opt-in and never throws', () => {
   assert.equal(traceWanted(), true);
   if (had === undefined) delete globalThis.__launchTrace;
   else globalThis.__launchTrace = had;
+});
+
+test('primeAudio: the audio service started in the background, once per page – the device list asked for, nothing else', async () => {
+  resetAudioWarm();
+  let asked = 0;
+  const md = { enumerateDevices: () => { asked++; return Promise.resolve([{ kind: 'audiooutput', label: '' }]); } };
+  const p = primeAudio(md);
+  assert.equal(await p, true);
+  assert.equal(primeAudio(md), p, 'once per page');
+  assert.equal(asked, 1);
+  // no media devices (an old engine, an insecure page), a refusal or a throw: no error, just not primed
+  for (const bad of [undefined, {}, { enumerateDevices: () => Promise.reject(new Error('no')) }, { enumerateDevices: () => { throw new Error('no'); } }]) {
+    resetAudioWarm();
+    assert.equal(await primeAudio(bad), false);
+  }
+  resetAudioWarm();
+  // the app primes it at its start, right after the handheld's own warm-up – not when a game starts
+  const app = src('web/app.mjs');
+  assert.match(app, /prewarmHandheld\(\);[^\n]*\n\s+primeAudio\(\);/);
+  assert.match(app, /import \{ primeAudio \} from '\.\/lib\/handheld\/steady\.mjs';/);
+});
+
+test('holdSettle: the held panel goes on once the game\'s first frames came in time – or after HOLD_SETTLE_MAX', () => {
+  const a = holdSettle(1000);
+  assert.equal(a.step(1053), false); // the game's first frame cost this one
+  assert.equal(a.step(1066), false);
+  assert.equal(a.step(1080), true);
+  const b = holdSettle(0);
+  let t = 0, go = false;
+  while (!go && t < 2000) go = b.step((t += 40));
+  assert.ok(go && t >= HOLD_SETTLE_MAX && t < HOLD_SETTLE_MAX + 40);
+  // the stage: holds while the game isn't there, and – only after a hold – until it settles
+  const s = src('web/views/launchstage.mjs');
+  assert.match(s, /const waiting = !live\.current\.ready \|\| \(held > 0 && !\(resume \|\|= holdSettle\(now\)\)\.step\(now\)\);/);
+  assert.match(s, /if \(t >= hold && waiting && held < 20000\) \{/);
+});
+
+test('the trace keeps each frame\'s GPU time where the driver can tell – and nothing, without an error, where it can\'t', async () => {
+  const had = { raf: globalThis.requestAnimationFrame, caf: globalThis.cancelAnimationFrame, flag: globalThis.__launchTrace };
+  globalThis.requestAnimationFrame = (f) => setTimeout(() => f(performance.now()), 4);
+  globalThis.cancelAnimationFrame = (id) => clearTimeout(id);
+  globalThis.__launchTrace = true;
+  try {
+    const run = (gl) => new Promise((resolve) => {
+      const tr = startTrace(performance.now());
+      tr.gpuStart(gl);
+      tr.gpuEnd(performance.now());
+      tr.gpuStart(gl); // a second frame
+      tr.gpuEnd(performance.now());
+      tr.end(30, resolve);
+    });
+    let open = 0;
+    const ext = { TIME_ELAPSED_EXT: 0x88bf, GPU_DISJOINT_EXT: 0x8fbb };
+    const gl = {
+      QUERY_RESULT: 0x8866, QUERY_RESULT_AVAILABLE: 0x8867,
+      getExtension: (n) => (n === 'EXT_disjoint_timer_query_webgl2' ? ext : null),
+      createQuery: () => ({ id: ++open }), beginQuery: () => {}, endQuery: () => {}, deleteQuery: () => { open--; },
+      getParameter: () => false,
+      getQueryParameter: (q, p) => (p === 0x8867 ? true : 4.25e6 * q.id), // 4.3 ms, 8.5 ms
+    };
+    const a = await run(gl);
+    assert.deepEqual(a.gpu.map((g) => g[1]), [4.3, 8.5]);
+    assert.equal(a.stats.gpu.n, 2);
+    assert.equal(a.stats.gpu.max, 8.5);
+    assert.equal(open, 0, 'every query deleted');
+    // no timer extension, or no context at all: no GPU times, no error
+    for (const none of [{ getExtension: () => null }, null]) {
+      const b = await run(none);
+      assert.deepEqual(b.gpu, []);
+      assert.equal(b.stats.gpu.n, 0);
+    }
+    // the stage measures exactly its scene's drawing
+    assert.match(src('web/views/launchstage.mjs'), /trace\?\.gpuStart\(scene\.renderer\.getContext\(\)\);\n\s+scene\.render\(t\);\n\s+trace\?\.gpuEnd\(now\);/);
+  } finally {
+    globalThis.requestAnimationFrame = had.raf;
+    globalThis.cancelAnimationFrame = had.caf;
+    if (had.flag === undefined) delete globalThis.__launchTrace;
+    else globalThis.__launchTrace = had.flag;
+  }
 });

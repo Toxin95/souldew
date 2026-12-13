@@ -6,7 +6,7 @@
 // again. The layout math lives in lib/pslayout.mjs.
 //
 // Picture transport lives in SyncLink (lib/sync.mjs): WebRTC video when the direct link to that partner is up, small
-// encrypted stills every ~1.5 s over the relay otherwise. Only shown pictures watch – a folded dock costs nothing, as
+// encrypted stills over the relay otherwise (0.5–2 s apart, as the upload allows). Only shown pictures watch – a folded dock costs nothing, as
 // does the game in the corner (this view isn't there then).
 //
 // Nothing here takes the keyboard or the controller from the game: presses keep the focus in the game frame
@@ -21,10 +21,11 @@ import {
   arOf, defaultWidth, snapRect, resizeRect, resizeAnchored, gripSide, toStored, fromStored, cornerLayout, avoidRect,
   runLayout, winState, updateRun,
 } from '../lib/pslayout.mjs';
-import { tileColumns } from '../lib/playlayout.mjs';
+import { tileColumns, tileWidth } from '../lib/playlayout.mjs';
 import { rpsFor } from '../lib/worldrps.mjs';
 import { artUrl } from '../lib/worldart.mjs';
 import { keepable, pictureLayers } from '../lib/pshold.mjs';
+import { videoParams } from '../lib/sync.mjs';
 
 const PREF = 'sl-partnerscreen'; // per computer – see lib/pslayout.mjs (runLayout)
 const STALE_MS = 20000; // a still picture older than this means the partner stopped sending
@@ -58,7 +59,9 @@ export function emuScreenSource(getEmu, system) {
   };
   return {
     system,
-    getStream: () => emu()?.captureStream?.(15) || null,
+    // 30 a second (15 looked choppy – ticket #71); the encoder still drops frames under load, never pixels (a 3DS game:
+    // the other way round – lib/sync.mjs videoParams)
+    getStream: () => emu()?.captureStream?.(videoParams(system).fps) || null,
     getSnapshot: (opts) => emu()?.snapshot?.(opts) || null,
     isActive: () => !!emu(),
     // paused (the pause button, Shared World's A menu, rock-paper-scissors): the picture stands still but stays
@@ -275,34 +278,70 @@ function useViews(link, slots) {
   return { views, measured, measure, watchers };
 }
 
+const CROP_KEY = 'sl-ps-crop'; // 'top' | 'both' – a stacked picture (DS, 3DS) in a tile: only its top screen or both
+function readCrop() {
+  try {
+    const v = localStorage.getItem(CROP_KEY);
+    return v === 'top' || v === 'both' ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * The partners' games as tiles in the dock: a column of tiles on the right (side by side when there are several), a
- * row along the bottom. A popped-out partner leaves a small button that docks the window again.
- *   pl – usePartnerLayout()
+ * The partners' games as tiles: as many side by side as leave the biggest pictures that still fit `box` (the room
+ * they have). A popped-out partner leaves a small button that docks the window again.
+ *   pl       – usePartnerLayout()
+ *   cropAuto – several stacked pictures (DS / 3DS screens on top of each other) show only their top screen until the
+ *              player switches (the switch in the tile, remembered on this computer); off: both screens unless switched
+ *   noPop    – no "Open in a window" (the tiles are in a window of their own already)
  */
-export function PartnerTiles({ link, system, side, pl, box = null, below = null }) {
+export function PartnerTiles({ link, system, side, pl, box = null, below = null, cropAuto = false, noPop = false, onAr = null }) {
   const docked = pl.others.filter((s) => !pl.popped(s));
   const away = pl.others.filter((s) => pl.popped(s));
   const { views, measured, measure, watchers } = useViews(link, docked);
+  const [cropPref, setCropPref] = useState(readCrop);
   const rps = rpsFor(link); // (rock-paper-scissors from a partner's tile: lib/worldrps.mjs)
   const now = Date.now();
-  if (!pl.others.length) return null;
   const infos = Object.fromEntries(docked.map((s) => [s, viewInfo(views[s], system, measured[s], now)]));
-  // on the right as many side by side as leave the biggest pictures that still fit (box: the room they have)
-  const ar = docked.length ? Math.min(...docked.map((s) => infos[s].ar)) : 1;
+  // a stacked picture (taller than wide: two screens) shows its top screen only – the top half, at twice the aspect
+  const cropTop = cropPref ? cropPref === 'top' : cropAuto && docked.length >= 2;
+  const arShown = (s) => (cropTop && infos[s].ar < 1 ? infos[s].ar * 2 : infos[s].ar);
+  const ar = docked.length ? Math.min(...docked.map(arShown)) : 1;
+  // (the narrowest picture's aspect, for a page that lays itself out around the tiles – the companion window)
+  const arKey = docked.length ? Math.round(Math.min(...docked.map(arShown)) * 100) / 100 : 0;
+  useEffect(() => {
+    if (onAr && arKey) onAr(arKey);
+  }, [arKey]);
+  if (!pl.others.length) return null;
   const cols = side === 'bottom' ? docked.length : tileColumns(docked.length, ar, box || { w: 300, h: Infinity });
+  // a box with a height (a column the tiles fill, the band, a window of their own): tiles as wide as still fits it
+  const tw = side !== 'bottom' && box?.h > 0 && box?.w > 0 && docked.length ? tileWidth(docked.length, cols, ar, box) : 0;
   const popLabel = t('ps.popOut', 'Open in a window');
-  return html`<div class=${`ptiles ${side}`} style=${`--cols:${cols}`} role="group" aria-label=${t('ps.screens', 'Partner screens')}>
+  const toggleCrop = () => {
+    const next = cropTop ? 'both' : 'top';
+    setCropPref(next);
+    try {
+      localStorage.setItem(CROP_KEY, next);
+    } catch {
+      // private mode: this session only
+    }
+  };
+  const cropLabel = cropTop ? t('ps.bothScreens', 'Show both screens') : t('ps.topScreen', 'Show only the top screen');
+  return html`<div class=${`ptiles ${side} ${tw ? 'sized' : ''}`} style=${`--cols:${cols}${tw ? `;--tw:${tw}px` : ''}`} role="group" aria-label=${t('ps.screens', 'Partner screens')}>
     ${watchers}
     ${docked.map((slot) => {
       const name = pl.nameOf(slot);
       const info = infos[slot];
-      return html`<section class="pt" key=${slot} style=${`--ar:${info.ar}`} aria-label=${t('ps.title', '{name}’s game', { name })} onMouseDown=${keepFocus}>
+      const stacked = info.ar < 1;
+      return html`<section class="pt" key=${slot} style=${`--ar:${arShown(slot)}`} aria-label=${t('ps.title', '{name}’s game', { name })} onMouseDown=${keepFocus}>
         <header class="pt-head"><${Label} slot=${slot} name=${name} info=${info} /><span class="spacer"></span>
           ${rps && html`<button class="ps-btn" onMouseDown=${keepFocus} onClick=${() => rps.hub.challenge(slot)} title=${t('rps.challenge', 'Rock-paper-scissors with {name}', { name })}
             aria-label=${t('rps.challenge', 'Rock-paper-scissors with {name}', { name })}><img src=${artUrl('scissors', '#ebe6da', 2)} alt="" style="image-rendering:pixelated;width:12px;height:12px" /></button>`}
-          <button class="ps-btn" onMouseDown=${keepFocus} onClick=${() => pl.pop(slot)} title=${popLabel} aria-label=${`${popLabel}: ${name}`}><${Icon} name="external" size=${12} /></button></header>
-        <div class="pt-screen"><${Picture} info=${info} name=${name} onMeasure=${measure(slot)} /></div>
+          ${stacked && html`<button class="ps-btn" onMouseDown=${keepFocus} onClick=${toggleCrop} aria-pressed=${cropTop} title=${cropLabel} aria-label=${`${cropLabel}: ${name}`}>
+            <${Icon} name=${cropTop ? 'layoutTb' : 'shrink'} size=${12} /></button>`}
+          ${!noPop && html`<button class="ps-btn" onMouseDown=${keepFocus} onClick=${() => pl.pop(slot)} title=${popLabel} aria-label=${`${popLabel}: ${name}`}><${Icon} name="external" size=${12} /></button>`}</header>
+        <div class=${`pt-screen ${cropTop && stacked ? 'crop-top' : ''}`}><${Picture} info=${info} name=${name} onMeasure=${measure(slot)} /></div>
         ${below?.(slot, 'tile')}
       </section>`;
     })}

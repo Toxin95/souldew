@@ -8,11 +8,15 @@ import { setLang, guessLang, t, onLangChange } from './lib/i18n.mjs';
 import { applyTheme, applyStoredTheme } from './lib/theme.mjs';
 import { applySkin, refreshPack, setPackAccessProvider, devPackAccess } from './lib/cosmetics/index.mjs';
 import { initFavourites } from './lib/favourites.mjs';
+import { initPlayLayouts } from './lib/playlayouts.mjs';
 import { initHandheld, prewarm as prewarmHandheld } from './lib/handheld/look.mjs';
+import { primeAudio } from './lib/handheld/steady.mjs';
 import { detectLayout, resolveHotkeys, accelerator } from './lib/controls.mjs';
-import { applySnapshot, applyTogether, isTogether, runSection, runStateId, togetherGames, announceGame, snapshotFromSave, players as getPlayers, areaName, feedText, othersOf, slotsOf, runMode, checks, loadLocationTables, genOfRun, wipedSlot, failRun, logLinkTrade, logLinkBattle, rules as getRules, lives as getLives, livesFor, settleLives, revealHeld, startRules, HELD_PREFIX } from './lib/run.mjs';
+import { applySnapshot, applyTogether, isTogether, runSection, runStateId, togetherGames, announceGame, snapshotFromSave, players as getPlayers, areaName, feedText, othersOf, slotsOf, runMode, checks, loadLocationTables, genOfRun, wipedSlot, failRun, logLinkTrade, logLinkBattle, rules as getRules, lives as getLives, livesFor, settleLives, settleModes, revealHeld, startRules, HELD_PREFIX, mergeSamePlaces } from './lib/run.mjs';
 import { attachRps } from './lib/worldrps.mjs';
 import { inviteBlock, BLOCK_CODE } from '/shared/playtogether.mjs';
+import { hardCapOn } from '/shared/rules.mjs';
+import { hardCapRomWhy } from '/shared/live/hardcap.mjs';
 import { RpsCards } from './views/rps.mjs';
 import { attachRaid, detachRaid, raidFor, raidRules } from './lib/raid.mjs';
 import { RaidCards } from './views/raid.mjs';
@@ -20,7 +24,7 @@ import { attachTogether } from './lib/together.mjs';
 import { TogetherCards } from './views/together.mjs';
 import { sessionsIn, outcomeOf, recordResult } from './lib/wager.mjs';
 import { play } from './lib/sound.mjs';
-import { Ctx, Toasts, Led, Modal } from './lib/ui.mjs';
+import { Ctx, Toasts, Led, Modal, DialogBoundary } from './lib/ui.mjs';
 import { groupArrowKeys } from './lib/a11y.mjs';
 import { startPadNav } from './lib/padnav.mjs';
 import { leaveHeld } from './lib/leaveguard.mjs';
@@ -40,26 +44,37 @@ import { SettingsView, gpuFallbackText, settingsLink } from './views/settings.mj
 import { GuideView } from './views/guide.mjs';
 import { StreamView } from './views/stream.mjs';
 import { useStreamer } from './lib/streamer.mjs';
-import { UpdateBanner } from './views/update.mjs';
+import { useDiscordPrefs } from './lib/discordactivity.mjs';
+import { UpdateBanner, useUpdate, updatedThisLaunch } from './views/update.mjs';
 import { DeathAlert } from './views/session-info.mjs';
 import { RestartOffer, RunOverNotice } from './views/restart.mjs';
+import { WhoAmI } from './views/whoami.mjs';
 import { FirstStepsPill } from './views/firststeps.mjs';
 import { useCoffeeFx, CoffeeFx } from './views/coffee.mjs';
 import { LicenseNag } from './views/nag.mjs';
 import { countLaunch, shouldNag } from './lib/nag.mjs';
 import { WhatsNew } from './views/whatsnew.mjs';
 import { mayShowWhatsNew, whatsNewPending, whatsNewSeenPatch, WHATS_NEW_EVENT } from './lib/whatsnew.mjs';
-import { mySlotIn } from './lib/restart.mjs';
+import { mySlotIn, knownSlotIn, likelySlotIn } from './lib/restart.mjs';
 import { initRules, setupHostRules } from './lib/hostrules.mjs';
+import { announceModes, startDirector, announceWild } from './lib/modes.mjs';
+import { startModeIcons } from './lib/modeicons.mjs';
+import { ModeMoments } from './views/modes.mjs';
 import { IS_MAC, IS_WIN, PLATFORM, shortcut } from './lib/platform.mjs';
 import { TrophiesView, TrophyToasts } from './views/trophies.mjs';
 import { syncTrophies, rememberSlots, watchRun, onTrophyUnlock } from './lib/trophies.mjs';
 import { runStarted } from '/shared/trophies.mjs';
 import { FriendsView } from './views/friends.mjs';
+import { CommunityView } from './views/community/index.mjs';
+import { useHubBadge } from './lib/hubapi.mjs';
 import { ProfileView } from './views/profile.mjs';
 import { PlusView } from './views/plus.mjs';
 import { ThanksView } from './views/thanks.mjs';
 import { ThanksAsk } from './views/thanksask.mjs';
+import { StarAsk } from './views/starask.mjs';
+import { UsageAsk } from './views/usageask.mjs';
+import { USAGE_ASK, USAGE_ASK_EVENT, usageAskDue, mayAskUsage, usageAnswerPatch, usageDismissPatch } from '/shared/usageask.mjs';
+import { STAR_ASK, STAR_ASK_EVENT, countStarDay, starAskDue, quietLaunch, mayAskStar, updateCardShown, linkSessionActive, starAskDonePatch } from '/shared/starask.mjs';
 import { HandheldView } from './views/handheld.mjs';
 import { railGroups, FOOT_SECTIONS } from './lib/railnav.mjs';
 import { accountEvent, useAccount, signIn, cancelSignIn, cosmeticsPackAccess } from './lib/account.mjs';
@@ -136,7 +151,8 @@ function useRoute() {
     return () => removeEventListener('hashchange', on);
   }, []);
   const navigate = useCallback((route, params = {}) => {
-    const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== false)).toString(); // '' is kept: `new=` means "pick a game"
+    // (an object – the Community's prefill from "Find a partner" – travels as JSON; views/community reads it back)
+    const q = new URLSearchParams(Object.entries(params).filter(([, v]) => v != null && v !== false).map(([k, v]) => [k, typeof v === 'object' ? JSON.stringify(v) : v])).toString(); // '' is kept: `new=` means "pick a game"
     location.hash = `#/${route}${q ? `?${q}` : ''}`;
   }, []);
   return [r, navigate];
@@ -286,15 +302,19 @@ function RailRun({ manifest, names, me, onlineSlots, linkStatus, session, naviga
 }
 
 /**
- * Just joined with a name of our own (JoinRun): it replaces the host's placeholder for our seat. Written once as the
- * newest value, so the sync hands it to every computer.
+ * Just joined with a name of our own (JoinRun): it replaces the host's placeholder for our seat – and the game we play
+ * goes with it. Written once as the newest value, so the sync hands it to every computer.
  */
 function applyJoinName(doc, manifest) {
   if (!doc || !manifest?.id) return;
   try {
     const joined = JSON.parse(localStorage.getItem(`sl-joinname-${manifest.id}`) || 'null');
     if (!joined) return;
-    if (joined.name && slotsOf(manifest).includes(joined.slot)) doc.set(`player:${joined.slot}`, { ...(doc.get(`player:${joined.slot}`) || {}), name: joined.name });
+    // (game: the title this player plays – the pair's other one tells the others that their own build of this seat
+    // isn't this player's game)
+    if ((joined.name || joined.game) && slotsOf(manifest).includes(joined.slot)) {
+      doc.set(`player:${joined.slot}`, { ...(doc.get(`player:${joined.slot}`) || {}), ...(joined.name ? { name: joined.name } : {}), ...(joined.game ? { game: joined.game } : {}) });
+    }
     localStorage.removeItem(`sl-joinname-${manifest.id}`);
   } catch {
     // storage blocked – the host's name stays
@@ -314,6 +334,7 @@ function App() {
   const [docVersion, setDocVersion] = useState(0);
   const [runData, setRunData] = useState(() => new RunData());
   const [me, setMeState] = useState('p1');
+  const [askMe, setAskMe] = useState(null); // the open run's manifest while this computer's player isn't known (#58)
   const [linkStatus, setLinkStatus] = useState(null);
   const [inbox, setInboxState] = useState(NO_INBOX);
   const [liveInfo, setLiveInfo] = useState(null);
@@ -343,6 +364,8 @@ function App() {
   const inboxKey = useRef('');
   const [route, navigate] = useRoute();
   const streamer = useStreamer();
+  // "Show what I'm playing on Discord" (lib/discordactivity.mjs): the setting and streamer mode – the play view adds the game
+  useDiscordPrefs(status?.config, streamer);
   // controller navigation of the app's screens (lib/padnav.mjs) – it reads the latest settings through the ref
   const statusRef = useRef(null);
   statusRef.current = status;
@@ -394,6 +417,47 @@ function App() {
     whatsNewDone.current = true;
     api.post('/api/config', whatsNewSeenPatch()).then(() => reloadStatus()).catch(() => {});
   }, [status]);
+  // The one-time "Enjoying souldew? Star it on GitHub" question (shared/starask.mjs): this launch's day is counted once
+  // (a reload of the window isn't a launch); whether it may ask is decided further down, once the rest is known.
+  const starLaunch = useRef(null); // { state, tour } – this launch's count and whether it started with the welcome tour
+  const starOther = useRef(false); // another dialog came up on this launch
+  const [starAsk, setStarAsk] = useState(false);
+  // The one-time "Help us count souldew players?" question (shared/usageask.mjs) – before the star question, never both
+  // on one launch (the star question waits for any other dialog that came up).
+  const [usageAsk, setUsageAsk] = useState(false);
+  const usageAsked = useRef(false); // this launch
+  useEffect(() => {
+    const open = () => setUsageAsk(true); // for trying it out: dispatchEvent(new Event('souldew:usageask'))
+    addEventListener(USAGE_ASK_EVENT, open);
+    return () => removeEventListener(USAGE_ASK_EVENT, open);
+  }, []);
+  const starDone = useRef(false);
+  const bootEnded = useRef(0);
+  useEffect(() => { if (!boot) bootEnded.current = Date.now(); }, [boot]);
+  useEffect(() => {
+    if (!ready || boot || !status || starLaunch.current) return;
+    let first = true;
+    try {
+      first = !sessionStorage.getItem('sl-starask-counted');
+      sessionStorage.setItem('sl-starask-counted', '1');
+    } catch {
+      // storage blocked: count it anyway
+    }
+    const state = first ? countStarDay(status.config?.starAsk) : status.config?.starAsk;
+    starLaunch.current = { state, tour: !status.config?.onboarded };
+    if (first) api.post('/api/config', { starAsk: state }).catch(() => {});
+  }, [ready, boot, status]);
+  useEffect(() => {
+    // any other dialog that opens on this launch (by the app or the player): the question waits for another day. (Watched
+    // as it opens – a dialog the page just unmounts never fires "close".)
+    const seen = new MutationObserver((list) => {
+      for (const m of list) if (m.target.tagName === 'DIALOG' && m.target.open && !m.target.classList.contains('star-ask')) starOther.current = true;
+    });
+    seen.observe(document.body, { subtree: true, attributes: true, attributeFilter: ['open'] });
+    const open = () => setStarAsk(true); // for trying it out: dispatchEvent(new Event('souldew:starask'))
+    addEventListener(STAR_ASK_EVENT, open);
+    return () => { seen.disconnect(); removeEventListener(STAR_ASK_EVENT, open); };
+  }, []);
   useEffect(() => {
     // for trying it out: dispatchEvent(new Event('souldew:nag'))
     const open = () => setNag({ launches: Math.max(5, (status?.config?.nag?.launches) || 5) });
@@ -465,6 +529,9 @@ function App() {
   const startSession = useCallback((target) => setSession({ target, at: Date.now() }), []);
   const endSession = useCallback(() => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    // (right away, not at the next render: whatever runs right after a close – a run switch – must not find the game
+    // still running and ask "Your game is still running" about the game that was just closed – #69)
+    sessionRef.current = null;
     setSession(null);
   }, []);
   // Closing from the UI: asks first when there is progress since the last in-game save.
@@ -477,9 +544,21 @@ function App() {
       after?.();
     });
   }, []);
+  // The same game again, from where it is now ("where you left off" – no question about in-game saves: nothing is lost):
+  // a setting that only counts when a game starts (the game clock, views/clockmenu.mjs) takes effect.
+  const reopenSession = useCallback(() => {
+    const s = sessionRef.current;
+    if (!s || s.target.link) return;
+    // (as on quit: the last moment AND its uploads first – the new start loads exactly that state)
+    lastRef.current.quit().then(() => setSession({ target: s.target, at: Date.now() }));
+  }, []);
   const setMe = useCallback((slot, id = runIdRef.current) => {
-    setMeState(slot);
-    if (id) pref.set(`sl-me-${id}`, slot);
+    if (id === runIdRef.current) setMeState(slot);
+    if (!id) return;
+    pref.set(`sl-me-${id}`, slot);
+    // …and in the run folder (server/lib/runme.mjs): a copy of it on another computer still knows who played here
+    api.put(`/api/runs/${id}/me`, { slot }).catch(() => {});
+    setAskMe((a) => (a?.id === id ? null : a));
   }, []);
 
   // ---- boot ----------------------------------------------------------------------
@@ -492,8 +571,10 @@ function App() {
       // souldew+: the chosen skin is remembered now and shows as soon as the pack is loaded and verified (in the background)
       applySkin(s.config?.skin);
       initFavourites(s.config?.favourites); // the starred looks in the cosmetics pickers
+      initPlayLayouts(s.config?.playLayouts); // the play view's card layouts per screen arrangement
       initHandheld(s.config?.handheld); // "Your handheld" in the launch animation (a local setting)
       prewarmHandheld(); // three.js and the sticker atlas at idle, so the first launch spends no time loading them
+      primeAudio(); // the audio service in the background: the game's first sound then doesn't freeze its start (steady.mjs)
       // the pack comes through the account – and only once the account is known: until the server has read the saved
       // sign-in (keychain, in the background) the player only looks signed out, and that must not wipe a member's pack
       setPackAccessProvider((o) => cosmeticsPackAccess({ ...o, signedOut: devPackAccess }));
@@ -551,10 +632,19 @@ function App() {
       if (cancelled) return;
       // (an invite imported without a stored choice: the first player after the host, as before)
       // (a stored slot the run doesn't have – fewer players after a rebuild – would break every name lookup)
-      setMeState(mySlotIn(m));
+      // not known on this computer (a run folder copied from another one – #58): ask, with the likely player offered
+      const known = knownSlotIn(m);
+      setMeState(known || likelySlotIn(m));
+      setAskMe(known ? null : m);
+      if (known) {
+        // what only this page's storage knew (a run from before 3.0.2) goes into the run folder too, and back
+        if (m.me && m.me.slot !== known) api.put(`/api/runs/${runId}/me`, { slot: known }).catch(() => {});
+        if (m.me?.slot === known) pref.set(`sl-me-${runId}`, known);
+      }
       for (const s of slotsOf(m)) if (!d.get(`player:${s}`) && m.players?.[s]) d.set(`player:${s}`, m.players[s]);
       applyJoinName(d, m);
       initRules(d, m);
+      mergeSamePlaces(d, m); // (Gen 7: the parts of a place were areas of their own before – lib/run.mjs)
       // Older versions kept the Discord webhook in the shared rules: hand it to the server once (it moves it into
       // this computer's config) and drop it from the doc, so it no longer syncs to the partner.
       const legacy = d.get('rules');
@@ -566,10 +656,14 @@ function App() {
       }
       // a SoulLink's rules are the host's: signed by its computer, checked when they come in (lib/hostrules.mjs)
       stopHost = setupHostRules(d, m, { me: mySlotIn(m), reload: () => !cancelled && reloadManifest(runId) });
+      // the challenge modes (lib/modes.mjs): this app knows them; the host's computer draws for the run
+      if (mySlotIn(m) && !isTogether(m)) announceModes(d, mySlotIn(m));
+      const stopDirector = startDirector(d, m);
       const unsubDoc = d.subscribe(() => setDocVersion((v) => v + 1));
       unsub = () => {
         unsubDoc();
         stopHost();
+        stopDirector();
       };
       setDoc(d);
       setRunData(rd);
@@ -589,6 +683,11 @@ function App() {
 
   // doc and manifest are loaded separately – only use them together once they belong to the same run.
   const runDoc = doc && manifest && doc.runId === manifest.id ? doc : null;
+  // the type lottery (lib/modes.mjs): this player's pool from their own game, while the draw waits for it
+  const lotteryWaits = !!runDoc && !isTogether(manifest) && getRules(runDoc, manifest).typeLottery === true && !runDoc.get('draw:types', null)?.types;
+  useEffect(() => {
+    if (lotteryWaits) announceWild(runDoc, manifest, me, runData).catch(() => {});
+  }, [lotteryWaits, runDoc, me, runData, runDoc?.get(`romcaps:${me}`, null)?.caps?.[0]]);
   // Sounds are a per-computer preference (Settings), not a shared run rule.
   const soundOn = useRef(true);
   soundOn.current = status?.config?.sounds !== false;
@@ -621,6 +720,7 @@ function App() {
     if (!runDoc) return;
     const doc = runDoc;
     // deaths that came in while the run wasn't open (see below) – once the notice below is listening
+    queueMicrotask(() => settleModes(doc, manifest));
     queueMicrotask(() => settleLives(doc, manifest));
     return doc.subscribe((keys, remote, info) => {
       const names = getPlayers(doc, manifest);
@@ -629,6 +729,8 @@ function App() {
       // The lives rule for deaths that didn't go through this app's spendLife: a 2.7.4 partner doesn't know the rule,
       // and two deaths made offline only use up a pool once they meet. Settled from the doc – once, and with the same
       // log line on every computer (lib/run.mjs settleLives); after this change has gone to every subscriber.
+      // (the challenge modes likewise – shared/modes.mjs: a death that ends the run by a mode, the same line everywhere)
+      if (keys.some((k) => k.startsWith('pair:') || k === 'rules')) queueMicrotask(() => settleModes(doc, manifest));
       if (keys.some((k) => k.startsWith('pair:') || k.startsWith('extra:'))) queueMicrotask(() => settleLives(doc, manifest));
       for (const k of keys) {
         // The run just ended (a wipe here or at the partner's, or marked failed / won): the notice for both.
@@ -702,6 +804,21 @@ function App() {
     check();
     return runDoc.subscribe((keys) => keys.includes('run:restart') && check());
   }, [runDoc, me, status?.runs?.length]);
+
+  // The offer closed (joined, "Later", ×): it isn't offered again in this session – and the "run is over" notice it
+  // stood in for stays closed too: the offer already said what's next, a second dialog right after would only be in the
+  // way (#69). "New attempt …" on the board brings the offer back.
+  const closeRestartOffer = useCallback(() => {
+    setRestartOffer((o) => {
+      try {
+        if (o?.id) sessionStorage.setItem(`sl-restart-seen-${o.id}`, '1');
+      } catch {
+        // storage blocked
+      }
+      return null;
+    });
+    setRunOver(null);
+  }, []);
 
   // "New attempt" pressed in a run another player already started over (views/restart.mjs): their offer, even when
   // it was put off with "Later" before. offer.slot: our slot in that old run (it may not be the open one).
@@ -901,6 +1018,7 @@ function App() {
     const lp = new LinkSessions({
       sync: link, runId: manifest.id, me, emu: nativeEmu, ownGame,
       rules: () => getRules(doc, manifest),
+      hardCap: () => !isTogether(manifest) && hardCapOn(getRules(doc, manifest)) && !hardCapRomWhy(manifest), // (the hard level cap: our seat is held)
       // Play together: every player has a game of their own – which of them can link (shared/playtogether.mjs)
       block: (slots, kind) => {
         if (!isTogether(manifest)) return null;
@@ -922,7 +1040,7 @@ function App() {
         lp.partyFirst = lp.partyLast = null; // the teams the link session shows first and last (the trade's log entry)
         const out = manifest.outputs?.[me];
         if (!out) return;
-        const link = { id: st.id, seats: st.seats, kind: st.kind, delay: st.delay, model: st.models?.[me] || null };
+        const link = { id: st.id, seats: st.seats, kind: st.kind, delay: st.delay, model: st.models?.[me] || null, levelCap: st.levelCap || null };
         const cur = sessionRef.current;
         if (st.seamless && cur?.target?.runId === manifest.id) { // the running game went into the session: same player, same picture
           cur.target.link = link; // (the play view's save writer reads target.link as it goes)
@@ -960,7 +1078,8 @@ function App() {
       },
     });
     linkPlayRef.current = lp;
-    if (pref.get('sl-e2e', false)) window.__slLink = { sessions: lp, sync: link }; // (scripts/link-e2e.mjs sets sl-e2e)
+    // (scripts/link-e2e.mjs sets sl-e2e; connect: the run's connection built anew – Disconnect, Connect)
+    if (pref.get('sl-e2e', false)) window.__slLink = { sessions: lp, sync: link, connect };
     if (lp.state.phase !== 'idle') {
       setLinkPlay({ ...lp.state }); // (a session this page dropped out of: the bar offers to rejoin it)
       // the run's own game came up meanwhile (a reload on the play view): it waits until the link is rejoined or left
@@ -1069,11 +1188,13 @@ function App() {
   const warnCount = runDoc ? checkCount + inbox.inbox.length + inbox.alerts.length : 0;
   // the souldew account (lib/socialapp.mjs): presence, notices, the Friends entry – nothing at all while signed out
   const social = useSocial({ ready, route, session, manifest, doc: runDoc, me, linkStatus, toast, navigate });
+  // the Community entry's badge: channels with something new + notices from the mod team (lib/hubapi.mjs)
+  const hubBadge = useHubBadge(!!social.signedIn);
   const ctx = {
     status, reloadStatus, library, reloadLibrary, runId, setRunId, manifest, missingRun, reloadManifest, doc: runDoc, docVersion, runData, me, setMe,
     navigate, route, link: linkRef.current, linkStatus, linkPlay, linkSessions: linkPlayRef.current, partnerOnline, onlineSlots, connect, disconnect, inbox, setInbox, applySnap, revealDeaths, ballsSeen, toast, liveInfo,
     externalRun, setExternalRun,
-    session, startSession, endSession, closeSession, offerRestart, wagerRef, lastMoment: lastRef.current,
+    session, startSession, endSession, closeSession, reopenSession, offerRestart, wagerRef, lastMoment: lastRef.current,
   };
 
   if (!ready) {
@@ -1088,7 +1209,7 @@ function App() {
     return html`<div class="boot"><div class="boot-screen"></div></div>`;
   }
   const showOnboarding = !!status && !status.config?.onboarded;
-  const View = { library: LibraryView, soullink: SoulLinkView, nuzlocke: NuzlockeView, play: PlayView, link: LinkView, stream: StreamView, trophies: TrophiesView, settings: SettingsView, guide: GuideView, friends: FriendsView, profile: ProfileView, plus: PlusView, thanks: ThanksView, handheld: HandheldView }[route.route] || LibraryView;
+  const View = { library: LibraryView, soullink: SoulLinkView, nuzlocke: NuzlockeView, play: PlayView, link: LinkView, stream: StreamView, trophies: TrophiesView, settings: SettingsView, guide: GuideView, friends: FriendsView, community: CommunityView, profile: ProfileView, plus: PlusView, thanks: ThanksView, handheld: HandheldView }[route.route] || LibraryView;
   const names = runDoc ? getPlayers(runDoc, manifest) : null;
   // Fullscreen – the window's (macOS: green button, Windows: F11) or the game's (F): the side rail folds away, the game gets the room
   const [winFs, setWinFs] = useState(false);
@@ -1141,6 +1262,52 @@ function App() {
     lastRef.current.quit().finally(() => window.sls?.quitReady?.());
   }), []);
   fxBusy.current = playing || fs || boot || showOnboarding;
+  // the GitHub star question: a due install, a quiet launch, the library screen for a few calm seconds – checked again
+  // right before it opens; shown once, it is marked done whatever the answer
+  const update = useUpdate();
+  const starFree = () => {
+    const l = starLaunch.current;
+    return !starDone.current && !!l && mayAskStar({
+      due: starAskDue({ state: l.state, runs: status?.runs, onboarded: !!status?.config?.onboarded }),
+      quiet: quietLaunch({ tour: l.tour, whatsNew: whatsNew || whatsNewDone.current || whatsNewPending(status?.config), nag: !!nag,
+        updated: updatedThisLaunch(), otherDialog: starOther.current }),
+      route: route.route, boot, onboarding: showOnboarding, playing: !!sessionRef.current,
+      linkActive: linkSessionActive({ linkPlay, partnerOnline }), updateCard: updateCardShown(update),
+      dialogOpen: !!document.querySelector('dialog[open]'),
+    });
+  };
+  useEffect(() => {
+    if (starAsk || !starFree()) return undefined;
+    const wait = Math.max(STAR_ASK.QUIET_MS, bootEnded.current + STAR_ASK.AFTER_BOOT_MS - Date.now());
+    const id = setTimeout(() => {
+      if (!starFree()) return;
+      starDone.current = true;
+      api.post('/api/config', starAskDonePatch(starLaunch.current.state)).catch(() => {});
+      setStarAsk(true);
+    }, wait);
+    return () => clearTimeout(id);
+  }, [starAsk, status, route.route, boot, showOnboarding, session, linkPlay?.phase, partnerOnline, update?.phase, update?.update, whatsNew, nag]);
+  const usageFree = () => !usageAsked.current && !!status && mayAskUsage({
+    due: usageAskDue({ state: status.config?.usageAsk, usageCount: status.config?.usageCount === true, onboarded: !!status.config?.onboarded }),
+    route: route.route, boot, onboarding: showOnboarding, playing: !!sessionRef.current,
+    linkActive: linkSessionActive({ linkPlay, partnerOnline }), updateCard: updateCardShown(update),
+    dialogOpen: !!document.querySelector('dialog[open]'), whatsNew: !!whatsNew || !!nag,
+  });
+  useEffect(() => {
+    if (usageAsk || !usageFree()) return undefined;
+    const wait = Math.max(USAGE_ASK.QUIET_MS, bootEnded.current + USAGE_ASK.AFTER_BOOT_MS - Date.now());
+    const id = setTimeout(() => {
+      if (!usageFree()) return;
+      usageAsked.current = true;
+      setUsageAsk(true);
+    }, wait);
+    return () => clearTimeout(id);
+  }, [usageAsk, status, route.route, boot, showOnboarding, session, linkPlay?.phase, partnerOnline, update?.phase, update?.update, whatsNew, nag]);
+  const answerUsage = (patch) => {
+    usageAsked.current = true;
+    setUsageAsk(false);
+    api.post('/api/config', patch).then(() => reloadStatus()).catch(() => {});
+  };
   const native = !!window.sls?.native;
   // The rail has no "Play" item: the game belongs to the section of what it plays – a run to SoulLink or Nuzlocke,
   // a game of the library (free play) to the library. That item carries the green "playing" light, and while the
@@ -1163,6 +1330,9 @@ function App() {
     { id: 'link', label: t('nav.link', 'Connection'), icon: 'signal', accent: '#6f9bff' },
     // signed in only: the souldew account's friends (green: how many are online; the badge: requests and invites)
     ...(social.signedIn ? [{ id: 'friends', label: t('nav.friends', 'Friends'), icon: 'friends', accent: '#6fb39b', online: social.online, count: social.toAnswer, countHint: t('nav.friendsHint', 'Friend requests and invites') }] : []),
+    // the Community Hub (views/community): signed in or not – signed out it says what it is; the badge: channels with
+    // something new + notices from the mod team
+    { id: 'community', label: t('nav.community', 'Community'), icon: 'community', accent: '#e1b05a', count: hubBadge, countHint: t('nav.communityHint', 'New in the channels and notices') },
     { id: 'stream', label: t('nav.stream', 'Stream'), icon: 'stream', accent: '#ff5b6e', onAir: streamer },
     { id: 'trophies', label: t('nav.trophies', 'Trophies'), icon: 'trophy', accent: '#e7c24f' },
     { id: 'settings', label: t('nav.settings', 'Settings'), icon: 'gear', accent: '#9a8ee6' },
@@ -1225,17 +1395,28 @@ function App() {
         <button class="btn primary" onClick=${() => { setPendingClose(null); if (session) navigate('play', session.target.params); }}>${t('unsaved.back', 'Back to the game')}</button>`}>
       <p class="muted">${unsavedTexts(unsavedProgress()).text}</p>
     <//>
+    <${WhoAmI} manifest=${askMe && askMe.id === runId ? askMe : null} doc=${runDoc} onPick=${(slot) => setMe(slot, askMe.id)} onClose=${() => setAskMe(null)} />
     <${LicenseNag} open=${!!nag} launches=${nag?.launches} onClose=${() => setNag(null)} />
     <${WhatsNew} open=${whatsNew} onClose=${closeWhatsNew} />
-    <${ThanksAsk} busy=${boot || playing || showOnboarding || whatsNew} />
+    <${ThanksAsk} busy=${boot || playing || showOnboarding || whatsNew || starAsk || starDone.current} />
+    <${StarAsk} open=${starAsk} onClose=${() => setStarAsk(false)} />
+    <${UsageAsk} open=${usageAsk}
+      onYes=${() => answerUsage(usageAnswerPatch(status?.config?.usageAsk, true))}
+      onNo=${() => answerUsage(usageAnswerPatch(status?.config?.usageAsk, false))}
+      onClose=${() => answerUsage(usageDismissPatch(status?.config?.usageAsk))} />
     ${manifest && linkPlay && !playFold && html`<${LinkBar} />`}
     <${Toasts} toasts=${toasts} dismiss=${(id) => setToasts((ts) => ts.filter((x) => x.id !== id))} />
     <${TrophyToasts} items=${trophyToasts} navigate=${navigate} dismiss=${(key) => setTrophyToasts((ts) => ts.filter((x) => x.key !== key))} />
-    <${DeathAlert} alert=${runOver ? null : deathAlert} onClose=${() => setDeathAlert(null)} />
-    <${RunOverNotice} status=${restartOffer ? null : runOver} onClose=${() => setRunOver(null)} />
-    <${RestartOffer} offer=${restartOffer} onClose=${() => { try { sessionStorage.setItem(`sl-restart-seen-${restartOffer?.id}`, '1'); } catch {} setRestartOffer(null); }} />
+    <${DialogBoundary} id=${deathAlert ? `${deathAlert.area}:${deathAlert.by}` : ''} onError=${() => setDeathAlert(null)} toast=${toast}>
+      <${DeathAlert} alert=${runOver ? null : deathAlert} onClose=${() => setDeathAlert(null)} /><//>
+    <${DialogBoundary} id=${runOver?.at || ''} onError=${() => setRunOver(null)} toast=${toast}>
+      <${RunOverNotice} status=${restartOffer ? null : runOver} onClose=${() => setRunOver(null)} /><//>
+    <${DialogBoundary} id=${restartOffer?.id || ''} onError=${closeRestartOffer} toast=${toast}>
+      <${RestartOffer} offer=${restartOffer} onClose=${closeRestartOffer} /><//>
+    <${DialogBoundary} id=${runDoc?.runId || ''} toast=${toast}>${!runOver && html`<${ModeMoments} />`}<//>
   <//>`;
 }
 
 document.addEventListener('keydown', groupArrowKeys);
+startModeIcons();
 render(html`<${App} />`, document.getElementById('app'));

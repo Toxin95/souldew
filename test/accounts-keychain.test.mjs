@@ -192,7 +192,9 @@ test('a rotated refresh token is in the store before the refresh counts (quittin
 // ---- the local server -------------------------------------------------------------------------------------------------
 
 const H = { 'x-soullink': '1', 'content-type': 'application/json' };
-const get = (base, p) => fetch(base + p, { headers: H, signal: AbortSignal.timeout(3000) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
+// (20 s: the keychain stays held until the test releases it, so an answer that waited for it never comes – any limit proves
+// that; 3 s was too short for a cold server on a busy Windows runner, whose first /api/status also checks Java)
+const get = (base, p) => fetch(base + p, { headers: H, signal: AbortSignal.timeout(20000) }).then(async (r) => ({ status: r.status, body: await r.json().catch(() => null) }));
 
 test('server start never waits for the keychain: up at once, "signed out" while a prompt is open, signed in once it is answered', async () => {
   await writeSaved();

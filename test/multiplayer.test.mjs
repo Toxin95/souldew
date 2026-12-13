@@ -88,9 +88,35 @@ test('a missed encounter carried by several players: one error for the area that
   const d = mkDoc();
   d.set('enc:route-29:p1', { outcome: 'missed' });
   for (const s of ['p2', 'p3', 'p4']) { d.set(`enc:route-29:${s}`, { outcome: 'caught', species: 16 }); d.set(`party:${s}`, ['route-29']); }
+  for (const s of ['p2', 'p3', 'p4']) d.set(`live:${s}`, { source: 'live', party: [], at: Date.now() }); // (all three playing now)
   const errors = R.checks(d, M4, null).filter((x) => x.level === 'error' && x.area === 'route-29');
   assert.equal(errors.length, 1);
   for (const s of ['p2', 'p3', 'p4']) assert.ok(errors[0].text.includes(M4.players[s].name), s);
+});
+
+test('#58: a team last read long ago raises no "dead pair / missed encounter still in the team" error – only teams read now count', () => {
+  const d = mkDoc();
+  d.set('enc:route-29:p1', { outcome: 'missed' });
+  for (const s of ['p2', 'p3', 'p4']) { d.set(`enc:route-29:${s}`, { outcome: 'caught', species: 16 }); d.set(`party:${s}`, ['route-29']); }
+  const old = Date.now() - 2 * 3600 * 1000;
+  d.set('live:p2', { source: 'live', party: [], at: Date.now() });
+  d.set('live:p3', { source: 'live', party: [], at: old }); // stopped playing two hours ago
+  // p4: never read at all (the team only from an old run state)
+  const errors = R.checks(d, M4, null).filter((x) => x.level === 'error' && x.area === 'route-29');
+  assert.equal(errors.length, 1);
+  assert.ok(errors[0].text.includes(M4.players.p2.name));
+  assert.ok(!errors[0].text.includes(M4.players.p3.name) && !errors[0].text.includes(M4.players.p4.name), errors[0].text);
+  // a dead area in a stale team: nothing; once that player plays again (a fresh read) it is said
+  const e = mkDoc();
+  for (const s of ['p1', 'p2', 'p3', 'p4']) e.set(`enc:route-30:${s}`, { outcome: 'caught', species: 19 });
+  e.set('pair:route-30', { state: 'dead' });
+  e.set('party:p2', ['route-30']);
+  e.set('live:p2', { source: 'live', party: [], at: old });
+  const dead = (doc) => R.checks(doc, M4, null).filter((x) => x.level === 'error' && x.area === 'route-30');
+  assert.equal(R.pairState(e, 'route-30', M4).state, 'dead');
+  assert.equal(dead(e).length, 0, 'a team as it was two hours ago');
+  e.set('live:p2', { source: 'live', party: [], at: Date.now() });
+  assert.equal(dead(e).length, 1);
 });
 
 test('N players: any one team wiped fails the run', () => {
@@ -227,4 +253,17 @@ test('type rule: partners at the same place with the same primary type – a boa
   d.set('rules', { typeClause: 'player' });
   d.set('where:p2', { gen: 4, id: 177, at: Date.now(), fight: { kind: 'wild', species: 19, level: 3 } });
   assert.equal(R.pairTypeClash(d, M2, rd, 'p1', 16), null, 'per-player type rule: the partner’s types don’t count');
+});
+
+test('#58: the Pairs and Teams views mark a team last read long ago ("last seen 2 hours ago"), in all five languages', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
+  const board = read('web/views/board.mjs');
+  assert.match(board, /return at && !liveFresh\(doc, s\) \? t\('board\.lastSeen', 'last seen \{ago\}', \{ ago: ago\(at\) \}\) : null;/);
+  assert.match(board, /<\$\{TeamColumns\} slots=\$\{slots\}[^\n]*notes=\$\{notes\}/);
+  assert.match(read('web/views/party.mjs'), /notes\?\.\[s\] && html`<span class="tiny stale-team">/);
+  for (const lang of ['en', 'de', 'fr', 'es', 'it']) {
+    const j = JSON.parse(read(`web/i18n/${lang}.json`));
+    for (const k of ['board.lastSeen', 'board.lastSeenHint']) assert.ok(j[k]?.includes(k === 'board.lastSeen' ? '{ago}' : ''), `${lang}: ${k}`);
+  }
 });

@@ -12,7 +12,7 @@ import { diffRoms } from '../../shared/nds.mjs';
 import { catalog } from './library.mjs';
 import { writeFileAtomic, httpError, logLine } from './fsutil.mjs';
 import { ALL_SLOTS, MODES, slotsOf, defaultRunName } from '../../shared/slots.mjs';
-import { needsIdenticalRom } from '../../shared/restart.mjs';
+import { needsIdenticalRom, isHackRun, pairRandoOk, ownWorldJoin } from '../../shared/restart.mjs';
 import { pairMate } from '../../shared/pair-titles.mjs';
 import { cleanShiny } from '../../shared/shiny.mjs';
 import { applyShiny } from './shiny.mjs';
@@ -433,6 +433,9 @@ async function buildInto(opts, onLog, onProgress, bridge) {
 
   // a player who joined with the other title of the pair (the imported invite still names the host's game)
   const pairedWithHost = !!(existing?.game?.id && opts.gameId && pairMate(existing.game.id) === opts.gameId);
+  // a partner's seat built here for a link session (POST /api/link/build – maybe from the pair's other title, the one
+  // that partner plays): only that slot's game; the run itself (its game, base ROM, patch) stays the one played here
+  const partnerSeat = !!(opts.partnerSeat && existing && Object.keys(existing.outputs || {}).length);
   const patched = preparePatchedRom(opts.romId, opts.patchId || null, onLog, opts.config || {});
   // 3DS: without the randomizer the game file is linked/copied as it is (1–4 GB); randomized, UPR ZX rebuilds it as
   // one .cxi per player (server/lib/ctrrando.mjs)
@@ -475,6 +478,25 @@ async function buildInto(opts, onLog, onProgress, bridge) {
     outputs: Object.fromEntries(Object.entries(existing?.outputs || {}).filter(([s]) => slots.includes(s) && (!together || buildFor.includes(s)))),
     warnings: [],
   };
+  if (partnerSeat) {
+    for (const k of ['base', 'patch', 'game', 'patchedSha1', 'warnings', 'diff']) {
+      if (existing[k] === undefined) delete manifest[k];
+      else manifest[k] = existing[k];
+    }
+    manifest.warnings = [...(existing.warnings || [])];
+    manifest.randomizer = { ...manifest.randomizer, ...(existing.randomizer?.settingsString ? { settingsString: existing.randomizer.settingsString } : {}) };
+  }
+  // the game this build's files are made from (a partner's seat: maybe the pair's other title)
+  const builtGame = opts.gameId || existing?.game?.id || null;
+  // Joining a randomized original: what the host built it from (the invite's game and base ROM), kept for good. A player
+  // on another release or the pair's other title has a world of their own – a partner's older souldew, which doesn't
+  // say what its seat is built from, can't link with them (server/app.mjs /api/link/resolve `outdated`).
+  if (!partnerSeat && existing?.imported && !Object.keys(existing.outputs || {}).length && pairRandoOk(existing)) {
+    manifest.hostBase = { game: existing.game?.id || null, crc: existing.base?.crc ? String(existing.base.crc).toUpperCase() : null };
+  }
+  // this computer's own game is another release or edition than the host's in an own-world run (its seats then differ)
+  const ownWorld = !!(!partnerSeat && manifest.hostBase && ownWorldJoin(manifest) && !isHackRun(manifest)
+    && (String(patched.baseCrc || '').toUpperCase() !== String(manifest.hostBase.crc || '').toUpperCase() || builtGame !== manifest.hostBase.game));
 
   const gameLabel = (patched.patchName || opts.gameTitle || patched.header?.title || 'Pokemon').replace(/^Pokémon\s*/i, '').replace(/\.(xdelta|vcdiff|xdelta3|bps|ups|ips)$/i, '')
     .replace(/[\\/:*?"<>|\u0000-\u001f\u007f]+/g, '').trim() || 'Pokemon'; // becomes part of a file name
@@ -523,8 +545,8 @@ async function buildInto(opts, onLog, onProgress, bridge) {
           rmSync(romOut, { force: true }); // a half-written game must never be played or compared
           throw err;
         }
-        for (const w of res.warnings) if (!manifest.warnings.includes(w)) manifest.warnings.push(w);
-        manifest.randomizer.settingsString = res.settingsString;
+        for (const w of res.warnings) if (!partnerSeat && !manifest.warnings.includes(w)) manifest.warnings.push(w);
+        if (!partnerSeat) manifest.randomizer.settingsString = res.settingsString;
         const s = ((Date.now() - t) / 1000).toFixed(1);
         onLog(logLine('ctrHash', `Done in ${s} s – computing the checksum …`, { s }));
         step({ phase: 'hash' });
@@ -545,8 +567,8 @@ async function buildInto(opts, onLog, onProgress, bridge) {
       } catch (e) {
         throw randomizerError(e);
       }
-      for (const w of res.warnings) if (!manifest.warnings.includes(w)) manifest.warnings.push(w);
-      manifest.randomizer.settingsString = res.settingsString;
+      for (const w of res.warnings) if (!partnerSeat && !manifest.warnings.includes(w)) manifest.warnings.push(w);
+      if (!partnerSeat) manifest.randomizer.settingsString = res.settingsString;
       const s = ((Date.now() - t) / 1000).toFixed(1);
       onLog(logLine('randomized', `Done in ${s} s`, { s }));
     } else if (ctr) {
@@ -585,6 +607,10 @@ async function buildInto(opts, onLog, onProgress, bridge) {
       sha1,
       builtAt: new Date().toISOString(),
       expectedSha1: opts.expectedOutputs?.[slot]?.sha1 || null,
+      // what this file is built from: the game (catalog id) and its base ROM's CRC32 – a randomized seat is rebuilt
+      // from exactly these, its seed and the run's settings (a partner's seat may be the pair's other title)
+      gameId: builtGame,
+      baseCrc: patched.baseCrc || null,
       // Play together: the library game this slot plays – its battery save is this slot's save (server/app.mjs
       // defaultSavePath), so the progress is one and the same in the library and in the run
       ...(together && okLibraryId(libraryIdOf(opts.romId, opts.patchId)) ? { library: libraryIdOf(opts.romId, opts.patchId) } : {}),
@@ -595,10 +621,15 @@ async function buildInto(opts, onLog, onProgress, bridge) {
       manifest.outputs[slot].matchesFriend = manifest.outputs[slot].expectedSha1 === sha1;
       // Only randomized or patched runs need byte-identical ROMs – a plain run may use another release of the game,
       // or the other title of its pair (SoulSilver in a HeartGold run).
-      const mustMatch = needsIdenticalRom(manifest);
+      // A randomized own-world run joined with another release or the other title builds that player's own world from
+      // their copy.
+      const mustMatch = needsIdenticalRom(manifest) && !ownWorld;
       const name = { name: player.name };
       onLog(manifest.outputs[slot].matchesFriend
         ? logLine('romMatches', `✔ The ROM for ${player.name} is byte-identical to your friend’s`, name)
+        : ownWorld && pairedWithHost
+          ? logLine('romPairRando', `ℹ ${player.name} plays the other edition with the host’s randomizer settings – their world is their own`, name)
+        : ownWorld ? logLine('romOwnWorld', `ℹ ${player.name} plays another release with the host’s randomizer settings – their world is their own`, name)
         : mustMatch ? logLine('romDiffers', `⚠ The ROM for ${player.name} differs from the run pack (another base ROM or version?)`, name)
           : pairedWithHost ? logLine('romPairMate', `ℹ ${player.name} plays the other edition of the pair than the host – that’s fine, everyone plays their own copy`, name)
             : logLine('romOtherRelease', `ℹ The ROM for ${player.name} is another release of the game than the host’s – that’s fine, everyone plays their own copy`, name));
@@ -607,7 +638,7 @@ async function buildInto(opts, onLog, onProgress, bridge) {
 
   // Sanity check: which game files did the randomizer touch? (first built slot)
   const first = buildFor[0];
-  if (manifest.randomizer.enabled && first && ext === 'nds') {
+  if (manifest.randomizer.enabled && first && ext === 'nds' && !partnerSeat) {
     try {
       const a = new Uint8Array(readFileSync(patched.path));
       const b = new Uint8Array(readFileSync(join(dir, manifest.outputs[first].rom)));

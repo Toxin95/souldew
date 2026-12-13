@@ -7,7 +7,7 @@ import { generateKeyPairSync, createPrivateKey, createPublicKey, sign } from 'no
 import { runDir } from './build.mjs';
 import { httpError } from './fsutil.mjs';
 import { ALL_SLOTS, slotsOf, runMode } from '../../shared/slots.mjs';
-import { rulesPayload, unsigned, hostSlotOf } from '../../shared/hostrules.mjs';
+import { rulesPayload, drawPayload, unsigned, hostSlotOf } from '../../shared/hostrules.mjs';
 
 const keyFile = (id) => join(runDir(id), 'host-key.pem');
 
@@ -55,4 +55,17 @@ export function signRules(m, rules, { after = 0, mySlot = null, now = Date.now()
   value.sig = sign(null, Buffer.from(rulesPayload(m.id, value)), priv).toString('base64url');
   m.rules = value;
   return value;
+}
+
+/**
+ * A random draw of the challenge modes (shared/modes.mjs) signed by the host of run `m` under doc key `key`, for a
+ * doc timestamp later than `after` (see signRules). The manifest doesn't change.
+ */
+export function signDraw(m, key, value, { after = 0, now = Date.now() } = {}) {
+  if (!isHostComputer(m) || !m.hostKey) throw httpError(403, 'Only the host draws in this run', 'notHost');
+  const priv = hostKeyFor(m);
+  const rev = Math.max(now, Number.isFinite(after) ? Math.floor(after) + 1 : 0);
+  const v = { ...(unsigned(value) || {}), rev };
+  v.sig = sign(null, Buffer.from(drawPayload(m.id, key, v)), priv).toString('base64url');
+  return v;
 }

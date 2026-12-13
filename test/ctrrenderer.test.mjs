@@ -36,6 +36,24 @@ test('the setting: auto picks Vulkan, or what was learned for the last graphics 
   assert.equal(R.validRenderer(undefined), 'auto');
 });
 
+test('#97/#98: a step down counts for its souldew build only – a new app version or 3DS core tries Vulkan once more, and steps down again if it still crashes', () => {
+  const key = R.gpuKey({ name: 'NVIDIA GeForce RTX 3070', vendor: '10de', device: '2484', driver: '581.57' });
+  assert.equal(R.memoKey(key, '3.3.1/1a2b3c4d'), `${key}#3.3.1/1a2b3c4d`);
+  assert.equal(R.memoKey(null, '3.3.1/x'), '?#3.3.1/x');
+  assert.equal(R.memoKey(key, ''), key);
+  // what 3.0.1 remembered (the card alone): no longer counts
+  const old = R.remember({}, key, 'software');
+  assert.deepEqual(R.pickRenderer({ setting: 'auto', memo: old, lastGpu: key, build: '3.3.1/1a2b3c4d' }), { mode: 'vulkan', auto: true });
+  // Vulkan crashed again on this build: remembered for it – the next start of the same build goes straight to Software
+  const now = R.remember(old, R.memoKey(key, '3.3.1/1a2b3c4d'), 'software');
+  assert.deepEqual(R.pickRenderer({ setting: 'auto', memo: now, lastGpu: key, build: '3.3.1/1a2b3c4d' }), { mode: 'software', auto: true });
+  // the next app version, or the same version with another core: Vulkan again
+  assert.deepEqual(R.pickRenderer({ setting: 'auto', memo: now, lastGpu: key, build: '3.3.2/1a2b3c4d' }), { mode: 'vulkan', auto: true });
+  assert.deepEqual(R.pickRenderer({ setting: 'auto', memo: now, lastGpu: key, build: '3.3.1/ffff0000' }), { mode: 'vulkan', auto: true });
+  // a fixed choice stays fixed
+  assert.deepEqual(R.pickRenderer({ setting: 'vulkan', memo: now, lastGpu: key, build: '3.3.1/1a2b3c4d' }), { mode: 'vulkan', auto: false });
+});
+
 test('the fallback order, and the memory keeps the newest cards only', () => {
   assert.equal(R.nextRenderer('vulkan'), 'compat');
   assert.equal(R.nextRenderer('compat'), 'software');
@@ -259,4 +277,24 @@ test('a fixed renderer (not auto) never steps down: the crash reaches the page a
     assert.equal(ctr.last.renderer, 'vulkan');
     assert.match(ctr.current.args.join(' '), /--renderer vulkan/);
   });
+});
+
+// #97, #98 (Windows, NVIDIA): Vulkan failed, "auto" stepped down to Software – too slow to play, and Azahar's Software
+// renderer crashed there after a few seconds to minutes. The page names the renderer when it stops, the play view then
+// says plainly that Vulkan doesn't work on this card and leads to the Azahar app (OpenGL); the diagnostics keep it.
+test('Software renderer: the stop, the step down and the slowdown name it and lead to the Azahar app', async () => {
+  const { readFileSync } = await import('node:fs');
+  const src = (f) => readFileSync(new URL(`../web/${f}`, import.meta.url), 'utf8');
+  const player = src('lib/ctrplayer.mjs');
+  assert.match(player, /post\(\{ type: 'emu-error', message: text, code, detail: [^}]*renderer: st\.renderer \|\| null \}\)/);
+  const play = src('views/play.mjs');
+  assert.match(play, /diag\('perf', \{ type: 'ctrFailed', [^}]*renderer \}\)/, 'the stop: its renderer in the diagnostics');
+  assert.match(play, /fail\.renderer === 'software'\s*\? t\('ctr\.failedSoftwareHint'/, 'the stop on Software: Vulkan named, Azahar offered');
+  assert.match(play, /settingsLink\(soft \? 'emulator-for' : 'ctr-renderer'\)/, 'the step down to Software: to the emulator choice');
+  assert.match(play, /diag\('perf', \{ type: 'slow', [^}]*renderer/, 'the slowdown: its renderer in the diagnostics');
+  const dock = src('views/playdock.mjs');
+  assert.match(dock, /azahar: 'emulator-for'/);
+  assert.match(dock, /soft \? t\('play\.slowWhySoftware'/);
+  const { slowTips } = await import('../web/lib/slowdown.mjs');
+  assert.deepEqual(slowTips({ system: '3ds', backends: ['auto', 'd3d11'] }), ['azahar', 'power']);
 });

@@ -230,25 +230,32 @@ new file mode 100644
 index 0000000..05109f7
 --- /dev/null
 +++ b/src/core/file_sys/souldew_romfs_ring.h
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,113 @@
 +// souldew: a log of the game's RomFS reads (offset, length, which RomFS) for souldew's "music from the ROM" – the
 +// host drains it between frames and tells souldew which stream file the game reads and how far it got.
 +//
-+// Bounded, lock-free, many writers / one reader. A writer takes the next serial (one fetch_add) and fills its slot
-+// under a per-slot sequence number (odd while it writes, even when done – a seqlock); the reader takes slots in serial
-+// order and checks the sequence before and after copying. When the reader falls more than N reads behind, the oldest
-+// are overwritten: the reader skips them (the serials it hands out show the gap). Writers never wait and never take a
-+// lock – a read of the game costs a few atomic operations more, nothing that touches emulation or its timing.
-+// Header-only and free of Azahar's own types: test/rommusic.test.mjs compiles it on its own.
++// Bounded, lock-free, many writers / one reader. A writer takes the next serial (one fetch_add) and claims its slot
++// with one compare-exchange on the slot's sequence number (odd while it writes, even when done – a seqlock); the reader
++// takes slots in serial order and checks the sequence before and after copying. Only one writer ever fills a slot at a
++// time: a writer that finds its slot still being filled (by one N reads older that was held up mid-write) or already
++// taken by a newer read drops its read and notes that in the slot, so the reader skips it. When the reader falls more
++// than N reads behind, the oldest are overwritten: the reader skips them (the serials it hands out show the gap).
++// Writers never wait and never take a lock – a read of the game costs a few atomic operations more, nothing that
++// touches emulation or its timing. Header-only and free of Azahar's own types: test/rommusic.test.mjs compiles it on
++// its own (and holds a writer up halfway with SOULDEW_ROMFS_RING_PAUSE).
 +#pragma once
 +
 +#include <atomic>
 +#include <cstdint>
 +
++#ifndef SOULDEW_ROMFS_RING_PAUSE
++#define SOULDEW_ROMFS_RING_PAUSE(step) ((void)0)
++#endif
++
 +namespace SouldewRomfs {
 +
 +struct Read {
-+    uint64_t serial; // 0, 1, 2 … in the order the reads came (a gap: reads that were overwritten before draining)
++    uint64_t serial; // 0, 1, 2 … in the order the reads came (a gap: reads that were overwritten or dropped)
 +    uint64_t offset; // from the start of the RomFS' level 3 (where the game's own RomFS tables begin)
 +    uint32_t length;
 +    uint32_t tag; // which RomFS (1, 2 … per reader in the order they were first read)
@@ -259,7 +266,8 @@ index 0000000..05109f7
 +    static_assert(N && (N & (N - 1)) == 0, "N must be a power of two");
 +
 +    struct Slot {
-+        std::atomic<uint64_t> seq{0}; // 2·serial + 1 while written, 2·serial + 2 once complete
++        std::atomic<uint64_t> seq{0};  // 2·serial + 1 while written, 2·serial + 2 once complete
++        std::atomic<uint64_t> lost{0}; // 1 + the newest serial whose writer found the slot busy and dropped its read
 +        std::atomic<uint64_t> offset{0};
 +        std::atomic<uint32_t> length{0};
 +        std::atomic<uint32_t> tag{0};
@@ -273,11 +281,24 @@ index 0000000..05109f7
 +    void Push(uint64_t offset, uint32_t length, uint32_t tag) {
 +        const uint64_t s = head.fetch_add(1, std::memory_order_relaxed);
 +        Slot& x = slots[s & (N - 1)];
-+        x.seq.store(2 * s + 1, std::memory_order_relaxed);
++        uint64_t cur = x.seq.load(std::memory_order_relaxed);
++        do {
++            if ((cur & 1) || cur > 2 * s) {
++                // another writer is filling the slot, or a newer read has it: this read is dropped – never two
++                // writers in one slot (the reader could take half of each for a whole read)
++                uint64_t l = x.lost.load(std::memory_order_relaxed);
++                while (l < s + 1 &&
++                       !x.lost.compare_exchange_weak(l, s + 1, std::memory_order_release, std::memory_order_relaxed)) {
++                }
++                return;
++            }
++        } while (!x.seq.compare_exchange_weak(cur, 2 * s + 1, std::memory_order_relaxed, std::memory_order_relaxed));
 +        std::atomic_thread_fence(std::memory_order_release);
 +        x.offset.store(offset, std::memory_order_relaxed);
++        SOULDEW_ROMFS_RING_PAUSE(1);
 +        x.length.store(length, std::memory_order_relaxed);
 +        x.tag.store(tag, std::memory_order_relaxed);
++        SOULDEW_ROMFS_RING_PAUSE(2);
 +        x.seq.store(2 * s + 2, std::memory_order_release);
 +    }
 +
@@ -292,8 +313,13 @@ index 0000000..05109f7
 +            const uint64_t s = tail;
 +            Slot& x = slots[s & (N - 1)];
 +            const uint64_t a = x.seq.load(std::memory_order_acquire);
-+            if (a < 2 * s + 2)
++            if (a < 2 * s + 2) {
++                if (x.lost.load(std::memory_order_acquire) > s) {
++                    tail++; // its writer found the slot busy and dropped it
++                    continue;
++                }
 +                break; // its writer isn't done yet (or hasn't started)
++            }
 +            if (a > 2 * s + 2) {
 +                tail++; // a newer read took the slot: this one is lost
 +                continue;

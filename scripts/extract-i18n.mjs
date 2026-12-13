@@ -1,4 +1,4 @@
-// Collects every t('key', 'Default') call from web/ and electron/ (the desktop shell's own texts, electron/texts.mjs)
+// Collects every t('key', 'Default') call from web/, electron/ and shared/ (the desktop shell's own texts, electron/texts.mjs)
 // and writes web/i18n/en.json.
 // Translators then produce de/fr/es/it with the same keys. Reports keys missing per language.
 import { readdirSync, readFileSync, writeFileSync, existsSync, statSync } from 'node:fs';
@@ -29,6 +29,8 @@ function walk(dir) {
 }
 walk(web);
 walk(join(root, 'electron'));
+// Rule templates' summaries and skip notes are worded in shared/ruletemplates.mjs (t passed in by the page).
+walk(join(root, 'shared'));
 // Randomizer labels live in shared/ and are looked up with dynamic keys (rnd.*).
 const { randomizerStrings } = await import('../shared/randomizer-options.mjs');
 Object.assign(out, randomizerStrings());

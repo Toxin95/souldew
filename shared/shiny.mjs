@@ -40,6 +40,8 @@
 // every path after the branch (shared/thumb.mjs deadAfter, into the functions called), and nothing may branch into
 // the middle of what changes. A game where any of that doesn't hold gets the 8-bit thresholds only (`high` false).
 
+import { baseCodeOf } from './hackprofiles.mjs';
+
 /** "1 in N" presets (the ones 2.8.0 knows – any other rate needs 2.8.1) – 8192 is the games' own rate. */
 export const SHINY_RATES = [8192, 4096, 1024, 512, 256];
 export const NORMAL_RATE = 8192;
@@ -112,7 +114,7 @@ export const shinyChanged = (shiny) => cleanShiny(shiny) !== null;
  * for its Pokédex). null: not a game this works for.
  */
 export function shinyFamily(system, code) {
-  const c = String(code || '').slice(0, 3).toUpperCase();
+  const c = (system === 'nds' ? baseCodeOf(code) : String(code || '').toUpperCase()).slice(0, 3);
   if (system === 'gba') {
     if (c === 'AXV' || c === 'AXP') return { gen: 3, checks: 4, loops: 1, literals: [0, 0] };
     if (c === 'BPE') return { gen: 3, checks: 4, loops: 1, literals: [3, 4] };

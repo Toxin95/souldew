@@ -61,6 +61,7 @@ const ACH = () => ({
   byTheBook: [t('ach.byTheBook', 'By the Book'), t('ach.byTheBook.d', 'Win a Nuzlocke with level caps on – and never break one.')],
   fullTeamWin: [t('ach.fullTeamWin', 'Squad Goals'), t('ach.fullTeamWin.d', 'Win a run with a full team of six.')],
   phoenix: [t('ach.phoenix', 'Phoenix'), t('ach.phoenix.d', 'Win a run despite losing ten or more Pokémon in it.')],
+  modeWin: [t('ach.modeWin', 'House Rules'), t('ach.modeWin.d', 'Win a run with at least one challenge mode on.')],
   noCheatWin: [t('ach.noCheatWin', 'Honest Work'), t('ach.noCheatWin.d', 'Win a run without using a single cheat.')],
   // SoulLink
   firstLink: [t('ach.firstLink', 'Linked Souls'), t('ach.firstLink.d', 'Start your first SoulLink.')],
@@ -104,6 +105,8 @@ const ACH = () => ({
   candyCrush: [t('ach.candyCrush', 'Candy Crush'), t('ach.candyCrush.d', 'Use {n} Rare Candies with cheats on.')],
   miltank: [t('ach.miltank', 'Rollout Trauma'), t('ach.miltank.d', 'Lose a Pokémon to a trainer’s Miltank.')],
   garchomp: [t('ach.garchomp', 'Champion’s Shadow'), t('ach.garchomp.d', 'Lose a Pokémon to a trainer’s Garchomp.')],
+  rouletteOut: [t('ach.rouletteOut', 'Rien ne va plus'), t('ach.rouletteOut.d', 'Lose a run to Hardcore Roulette.')],
+  bombOut: [t('ach.bombOut', 'Hot Potato'), t('ach.bombOut.d', 'The bomb goes off and ends your run.')],
   kaboom: [t('ach.kaboom', 'Kaboom'), t('ach.kaboom.d', 'Lose a Pokémon to a wild Geodude, Graveler, Voltorb or Electrode.')],
   teleport: [t('ach.teleport', 'Abra Used Teleport'), t('ach.teleport.d', 'Let a wild Abra get away.')],
   roamer: [t('ach.roamer', 'It Fled!'), t('ach.roamer.d', 'Let a roaming legendary get away.')],

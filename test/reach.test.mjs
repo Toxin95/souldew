@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { addSample, typicalReach, offeredSteps, beyondReach, KEEP, MIN_SAMPLES } from '../web/lib/reach.mjs';
+import { addSample, typicalReach, offeredSteps, beyondReach, topIsMax, KEEP, MIN_SAMPLES, MAX_AGE } from '../web/lib/reach.mjs';
 
 const MAX = Infinity;
 const many = (n, set, reached, list = []) => {
@@ -10,18 +10,30 @@ const many = (n, set, reached, list = []) => {
 };
 
 test('addSample keeps the last KEEP windows, stores "Max" as 0 and ignores 1× and nonsense', () => {
-  let l = addSample([], 4, 1.567);
-  assert.deepEqual(l, [[4, 1.57]]);
-  l = addSample(l, MAX, 1.6);
-  assert.deepEqual(l.at(-1), [0, 1.6]);
-  assert.equal(JSON.stringify(l), '[[4,1.57],[0,1.6]]'); // survives localStorage (JSON has no Infinity)
-  assert.equal(addSample(l, 1, 1).length, 2);
-  assert.equal(addSample(l, 4, NaN).length, 2);
-  assert.equal(addSample(l, 4, 0).length, 2);
-  assert.equal(addSample(l, 4, Infinity).length, 2);
-  assert.deepEqual(addSample(null, 2, 2), [[2, 2]]);
-  assert.deepEqual(addSample([['x'], [2, 2], null], 3, 3), [[2, 2], [3, 3]]); // a broken stored list doesn't stick
+  const T = 1_800_000_000_000;
+  let l = addSample([], 4, 1.567, T);
+  assert.deepEqual(l, [[4, 1.57, T]]);
+  l = addSample(l, MAX, 1.6, T);
+  assert.deepEqual(l.at(-1), [0, 1.6, T]);
+  assert.equal(JSON.stringify(l), `[[4,1.57,${T}],[0,1.6,${T}]]`); // survives localStorage (JSON has no Infinity)
+  assert.equal(addSample(l, 1, 1, T).length, 2);
+  assert.equal(addSample(l, 4, NaN, T).length, 2);
+  assert.equal(addSample(l, 4, 0, T).length, 2);
+  assert.equal(addSample(l, 4, Infinity, T).length, 2);
+  assert.deepEqual(addSample(null, 2, 2, T), [[2, 2, T]]);
+  assert.deepEqual(addSample([['x'], [2, 2, T], null], 3, 3, T), [[2, 2, T], [3, 3, T]]); // a broken stored list doesn't stick
   assert.equal(many(KEEP + 10, 4, 1.5).length, KEEP);
+});
+
+test('old windows are forgotten: one slow session doesn\'t hide steps for good', () => {
+  const T = 1_800_000_000_000;
+  let slow = [];
+  for (let i = 0; i < 20; i++) slow = addSample(slow, 4, 1.5, T);
+  assert.equal(typicalReach(slow, MIN_SAMPLES, T + 60_000), 1.5);
+  assert.equal(typicalReach(slow, MIN_SAMPLES, T + MAX_AGE + 1), null, 'a week later: every step on offer again');
+  assert.deepEqual(addSample(slow, 4, 3.98, T + MAX_AGE + 1), [[4, 3.98, T + MAX_AGE + 1]], 'and dropped from the list');
+  // lists stored before the windows had a time ([step, reached]) don't count any more
+  assert.equal(typicalReach(Array.from({ length: 20 }, () => [4, 1.5])), null);
 });
 
 test('typicalReach: HeartGold in town on an M1 (every step ends at ~1.6×)', () => {
@@ -49,15 +61,26 @@ test('typicalReach: a game that is light in places and heavy in others follows t
   assert.equal(typicalReach(addSample(many(9, 4, 2.4), 4, 0.3)), 2.4);
 });
 
-test('offeredSteps: only the steps this computer reaches, then the highest one', () => {
+test('offeredSteps: 1× and 2× always, the steps this computer reaches, then the highest one', () => {
   const S = [1, 2, 3, 4];
   assert.deepEqual(offeredSteps(S, null), S);
-  assert.deepEqual(offeredSteps(S, 1.6), [1, 4]);
-  assert.deepEqual(offeredSteps(S, 1.9), [1, 2, 4]); // 2× is within the measuring wobble of 1.9×
+  assert.deepEqual(offeredSteps(S, 1.6), [1, 2, 4], '2× stays – "only 1× or 4×" was confusing');
+  assert.deepEqual(offeredSteps(S, 1.0), [1, 2, 4]);
+  assert.deepEqual(offeredSteps(S, 1.9), [1, 2, 4]);
   assert.deepEqual(offeredSteps(S, 2.6), [1, 2, 4]);
   assert.deepEqual(offeredSteps(S, 3.2), [1, 2, 3, 4]);
   assert.deepEqual(offeredSteps(S, 9.6), S);
-  assert.deepEqual(offeredSteps([...S, MAX], 1.6), [1, 4, MAX]); // "Max" (Settings) stays
+  assert.deepEqual(offeredSteps([...S, MAX], 1.6), [1, 2, 4, MAX]); // "Max" (Settings) stays
+});
+
+test('topIsMax: the highest step offered says "max" when it plays as fast as the computer manages', () => {
+  const S = [1, 2, 3, 4];
+  assert.equal(topIsMax(offeredSteps(S, 1.6), 4, 1.6), true);
+  assert.equal(topIsMax(offeredSteps(S, 1.6), 2, 1.6), false, 'not a lower step');
+  assert.equal(topIsMax(offeredSteps(S, 9.6), 4, 9.6), false, '4× is reached: just 4×');
+  assert.equal(topIsMax(S, 4, null), false, 'nothing measured yet');
+  assert.equal(topIsMax(offeredSteps([...S, MAX], 1.6), 4, 1.6), false, 'with "Max" after it, 4× is no max');
+  assert.equal(topIsMax(offeredSteps([...S, MAX], 1.6), MAX, 1.6), false, '"Max" has its own label');
 });
 
 test('beyondReach: the step label tells when the computer usually falls short', () => {
@@ -76,7 +99,7 @@ test('3DS fast-forward is measured with the emulated frames, not the pictures sh
   const pictures = (step) => (60 * step) / Math.min(4, Math.ceil(step)) / 60; // 2.7.1: ≈1× at every step
   let wrong = [];
   for (let i = 0; i < 8; i++) for (const s of [2, 3, 4]) wrong = addSample(wrong, s, pictures(s));
-  assert.deepEqual(offeredSteps([1, 2, 3, 4], typicalReach(wrong)), [1, 4], 'the reported jump 4× → 1×');
+  assert.deepEqual(offeredSteps([1, 2, 3, 4], typicalReach(wrong)), [1, 2, 4], 'the reported jump 4× → 1× (2× stays now)');
   let right = [];
   for (let i = 0; i < 8; i++) for (const s of [2, 3, 4]) right = addSample(right, s, s * 0.99);
   assert.deepEqual(offeredSteps([1, 2, 3, 4, MAX], typicalReach(right)), [1, 2, 3, 4, MAX]);

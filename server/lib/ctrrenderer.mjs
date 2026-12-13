@@ -1,10 +1,12 @@
 // How the built-in 3DS player draws (native/ctr-host/ctrhost.c --renderer) – Settings › Emulators › "3DS renderer":
 //   auto      the default: "vulkan", and when the host crashes in its first seconds on a graphics card, the next safer
-//             mode right away (same game, same page) – remembered for that card and driver, so the next start takes it
+//             mode right away (same game, same page) – remembered for that card, driver and souldew build (memoKey),
+//             so the next start takes it
 //   vulkan    Vulkan with the device the standalone Azahar creates (its optional features enabled properly)
 //   compat    Vulkan with only the core's own libretro device (the optional features hidden – 2.7.0's way)
 //   software  Azahar's software renderer: no GPU, slow (about 25–30 fps on an M1), but any driver runs it
-// A driver update changes the card's key (the driver is part of it): "auto" then tries Vulkan again. A step down also
+// A driver update changes the card's key (the driver is part of it), and so does a new souldew version or 3DS core:
+// "auto" then tries Vulkan again (a crash there steps down again, remembered for the new build). A step down also
 // goes back to 1× resolution (see CTR_SCALES).
 
 export const CTR_RENDERERS = ['auto', 'vulkan', 'compat', 'software'];
@@ -25,13 +27,21 @@ export function gpuKey(gpu) {
 }
 
 /**
- * The renderer for the next start: the chosen one, or (auto) what was learned for the card the last game ran on.
- * { mode, auto } – auto: a crash in the first seconds may step down (see rendererFailure).
+ * The key "auto" remembers a step down under: the card's key and the souldew build ("3.3.1/1a2b3c4d": the app version
+ * and the 3DS core). A new build may fix what crashed, so it tries Vulkan once more – entries of another build (and
+ * those from before 3.3.1, without "#") don't count: 3.0.1's Vulkan crash on NVIDIA kept those cards on the slow
+ * Software renderer even after 3.0.3 fixed it (#97, #98).
  */
-export function pickRenderer({ setting, memo, lastGpu } = {}) {
+export const memoKey = (gpu, build) => (build ? `${gpu || '?'}#${build}` : gpu || '?');
+
+/**
+ * The renderer for the next start: the chosen one, or (auto) what was learned for the card the last game ran on, with
+ * this build. { mode, auto } – auto: a crash in the first seconds may step down (see rendererFailure).
+ */
+export function pickRenderer({ setting, memo, lastGpu, build } = {}) {
   const s = validRenderer(setting);
   if (s !== 'auto') return { mode: s, auto: false };
-  const m = memo && typeof memo === 'object' ? memo[lastGpu || '?'] : null;
+  const m = memo && typeof memo === 'object' ? memo[memoKey(lastGpu, build)] : null;
   return { mode: RENDERER_CHAIN.includes(m) ? m : 'vulkan', auto: true };
 }
 

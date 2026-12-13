@@ -19,7 +19,7 @@ The test page is `web/emu-test.html` (`?rom=<url>&core=<core>`, exposes `window.
   - **GBA/GB:** match the RAM copy inside a savestate against the heap.
 
   All 5 cores were verified byte-for-byte against the savestate RAM block.
-- **Recommended cores:** `melonds` for HeartGold, with `desmume2015` as the fallback for weak PCs. `mgba` for GBA. `gambatte` for GB/GBC (mGBA works for GB/GBC too).
+- **Recommended cores:** `melonds` for HeartGold, with `desmume2015` as the fallback for weak PCs. `mgba` for GBA. `gambatte` for GB/GBC (mGBA works for GB/GBC too). **Since souldew 3.0.2 GB/GBC run on `mgba`; the gambatte core is no longer shipped (GPL-2.0-only, can't be combined with the GPL-3.0 RetroArch linked into every core).**
 
 ---
 

@@ -1,0 +1,33 @@
+{
+ "id": "boundless-black-2-save",
+ "core": "desmume",
+ "save": true,
+ "note": "Boundless Black 2 from a save, for any save the owner has (run on the patched ROM, game code IMWE, with a save standing in Route 19's tall grass; boundless-black-2.json plays a new game without one): 'Boundless Black 2 v1.0.8.sav' or boundless-black-2.sav in --saves – any save that stands in tall grass or a cave, best with a Pokémon past Gen 5 in the team. Not the default plan of the hack (no `hacks` entry): run it with --plan. Continue, read the team (species by the ROM's names, held items by its item names) and the place sign, walk until a wild Pokémon appears, read the battle, then run (a tap on RUN: the battle menu's cursor isn't always where the keys expect it). Expectations are left open on purpose: what the save holds decides them – compare the checks' screenshots with what souldew read.",
+ "steps": [
+  { "do": "wait", "frames": 900 },
+  { "do": "mash", "keys": [["START"], ["A"]], "every": 40, "max": 4000, "until": "overworld", "note": "title screen, Continue" },
+  { "do": "mash", "keys": [["B"]], "max": 300 },
+  { "do": "wait", "frames": 180 },
+  { "do": "check", "name": "save" },
+  { "do": "shot", "name": "save" },
+  { "do": "mash", "keys": [["LEFT"], ["RIGHT"], ["UP"], ["DOWN"]], "hold": 20, "every": 10, "max": 15000, "until": "battle", "note": "walk until a wild Pokémon appears", "required": false },
+  { "do": "mash", "keys": [["B"]], "max": 600 },
+  { "do": "check", "name": "wild" },
+  { "do": "shot", "name": "wild" },
+  { "do": "mash", "keys": [["B"]], "max": 300, "while": "battle" },
+  { "do": "tap", "x": 128, "y": 180, "while": "battle", "note": "Run (the bottom screen's RUN)" },
+  { "do": "mash", "keys": [["B"]], "max": 900, "until": "nobattle", "required": false, "while": "battle" },
+  { "do": "tap", "x": 128, "y": 180, "while": "battle", "note": "again if it couldn't get away" },
+  { "do": "mash", "keys": [["B"]], "max": 900, "until": "nobattle", "required": false, "while": "battle" },
+  { "do": "tap", "x": 128, "y": 180, "while": "battle" },
+  { "do": "mash", "keys": [["B"]], "max": 900, "until": "nobattle", "while": "battle" },
+  { "do": "mash", "keys": [["B"]], "max": 300 },
+  { "do": "check", "name": "fled" },
+  { "do": "shot", "name": "fled" }
+ ],
+ "expect": {
+  "save": { "party": {}, "place": true },
+  "wild": { "battle": { "kind": "wild" } },
+  "fled": { "battle": null }
+ }
+}

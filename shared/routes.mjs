@@ -147,6 +147,21 @@ export function areaForMetLocation(id) {
 }
 
 /**
+ * Which curated caps a HeartGold/SoulSilver run has: 'vanilla' (the unmodified game: VANILLA_CAPS), 'definitive'
+ * (Definitive HG – PROGRESSION's own) or null. Null for any other hack built on it (Sacred Gold, Storm Silver, one the
+ * player only named …): its trainers are its own, and neither list fits them – no cap beats a wrong one. Definitive HG
+ * is told by its catalog id (run created from it, or an already-patched ROM linked to it) or the patch's name (runs
+ * from before patches carried an id; the known patch is named by its SHA-1: server/lib/roms.mjs KNOWN_PATCHES).
+ */
+export function hgssCaps(manifest) {
+  const g = manifest?.game || {};
+  const p = manifest?.patch || null;
+  const dhg = 'definitive-heartgold';
+  if (g.hackId === dhg || p?.hackId === dhg || /definitive\s*heart\s*gold/i.test(`${p?.name || ''} ${g.hackName || ''}`)) return 'definitive';
+  return p || g.hackId || g.hackName ? null : 'vanilla';
+}
+
+/**
  * Level cap = ace level of the next unbeaten mandatory boss. Badge-based: 0..7 Johto
  * gyms, then E4 (until 8 badges + champion), Kanto leaders, Blue, Red. A boss marked as defeated on the board counts
  * as beaten too – a gym leader as well, before the badge was read from the game (not playing right now, an older
@@ -176,8 +191,8 @@ export function levelCapFor(badgeCount, defeated = {}, vanilla = false) {
 
 /**
  * Vanilla level caps for games without a curated route list: ace level of the n-th gym leader, then the
- * champion (Gen 2: Kanto leaders, Blue, Red). Index = badges owned. Trainer levels of randomizer setups with
- * "level boost" are higher – these are the unmodified games.
+ * champion (Gen 2: Kanto leaders, Blue, Red). Index = badges owned. These are the unmodified games – a randomizer's
+ * trainer level change is applied on top by shared/caps.mjs (and in a randomized Gen 5 game the caps read from it win).
  */
 const GYM_CAPS = {
   rb: { caps: [14, 21, 24, 29, 43, 43, 47, 50], after: [{ name: 'Champion', cap: 65 }] },
@@ -189,21 +204,75 @@ const GYM_CAPS = {
   // Ghetsis follow right after them, Black 2/White 2: Iris)
   bw: { caps: [14, 20, 23, 27, 31, 35, 39, 43], after: [{ name: 'Elite Four', cap: 50 }] },
   b2w2: { caps: [13, 18, 24, 30, 33, 39, 48, 51], after: [{ name: 'Elite Four', cap: 58 }] },
+  // Gen 6 (Bulbapedia, each leader's first battle): the Elite Four's ace stays the cap after the eighth badge – the
+  // champion follows right after them (X/Y: Diantha 68, ORAS: Steven 59)
+  xy: { caps: [12, 25, 32, 34, 37, 42, 48, 59], leaders: ['Viola', 'Grant', 'Korrina', 'Ramos', 'Clemont', 'Valerie', 'Olympia', 'Wulfric'], after: [{ name: 'Elite Four', cap: 65 }] },
+  oras: { caps: [14, 16, 21, 28, 30, 35, 45, 46], leaders: ['Roxanne', 'Brawly', 'Wattson', 'Flannery', 'Norman', 'Winona', 'Tate & Liza', 'Wallace'], after: [{ name: 'Elite Four', cap: 55 }] },
+  // Gen 7 has no badges: the island challenge's trials and grand trials in story order (Bulbapedia: the totem's or the
+  // kahuna's ace), counted by the trial Z-Crystals in the bag (TRIAL_CRYSTALS) – index = trials passed. Sun/Moon: Hapu's
+  // grand trial comes before Vast Poni Canyon's Totem Kommo-o; Ultra Sun/Ultra Moon: Kommo-o, Mina's trial, then Hapu.
+  // `kinds`: a totem's battle (the randomizer's totem level change applies – UPR ZX randomizeTotemPokemon, its allies
+  // too), a kahuna's grand trial or Mina's trial (trainer battles: the trainer level change). Ilima's entry is his
+  // trial's totem in Verdant Cavern, not the battle against Ilima in Hau'oli City before it (T95).
+  sm: {
+    trials: true, caps: [12, 15, 20, 22, 24, 27, 29, 33, 39, 48, 45],
+    leaders: ['Ilima', 'Hala', 'Lana', 'Kiawe', 'Mallow', 'Olivia', 'Sophocles', 'Acerola', 'Nanu', 'Hapu', 'Vast Poni Canyon'],
+    kinds: ['totem', 'grand', 'totem', 'totem', 'totem', 'grand', 'totem', 'totem', 'grand', 'grand', 'totem'],
+    after: [{ name: 'Elite Four', cap: 55 }],
+  },
+  usum: {
+    trials: true, caps: [12, 16, 20, 22, 24, 28, 33, 35, 44, 49, 55, 54],
+    leaders: ['Ilima', 'Hala', 'Lana', 'Kiawe', 'Mallow', 'Olivia', 'Sophocles', 'Acerola', 'Nanu', 'Vast Poni Canyon', 'Mina', 'Hapu'],
+    kinds: ['totem', 'grand', 'totem', 'totem', 'totem', 'grand', 'totem', 'totem', 'grand', 'totem', 'trial', 'grand'],
+    after: [{ name: 'Elite Four', cap: 57 }],
+  },
 };
 
+/**
+ * The bag's Z-Crystals (the Z-Crystal pocket's item ids, PKHeX ItemStorage7 ZCrystalKey) that mark a trial or grand
+ * trial passed: each comes only from its trial (Bulbapedia) and stays in the bag when given to a Pokémon to hold. Not
+ * the others the story hands out (Steelium Z from Molayne, Buginium Z from Guzma …) – nor Sun/Moon's Fairium Z, Mina's
+ * gift without a trial there. Normalium Z 807, Firium 808, Waterium 809, Electrium 810, Grassium 811, Fightinium 813,
+ * Groundium 815, Rockium 819, Ghostium 820, Dragonium 821, Darkinium 822, Fairium 824.
+ */
+export const TRIAL_CRYSTALS = Object.freeze({
+  sm: Object.freeze([807, 813, 809, 808, 811, 819, 810, 820, 822, 815, 821]),
+  usum: Object.freeze([807, 813, 809, 808, 811, 819, 810, 820, 822, 821, 824, 815]),
+});
+
+/** How many trials a Sun/Moon or Ultra Sun/Ultra Moon player passed, from the item ids in their Z-Crystal pocket. */
+export function trialsPassed(family, zCrystals) {
+  const set = TRIAL_CRYSTALS[family];
+  if (!set || !Array.isArray(zCrystals)) return undefined;
+  return set.filter((id) => zCrystals.includes(id)).length;
+}
+
+/** Does this vanilla cap family count trials (Gen 7) rather than badges? */
+export const capsByTrials = (family) => !!GYM_CAPS[family]?.trials;
+
 export function gymCapsFamily(gameId = '') {
-  const id = String(gameId).replace(/-(de|jp|fr|es|it)$/, '');
+  // (a catalog game of another release: "pokemon-black-kr", "pokemon-platinum-eu" – the same curated caps)
+  const id = String(gameId).replace(/-(de|jp|fr|es|it|kr|eu)$/, '');
   return {
     'pokemon-red': 'rb', 'pokemon-blue': 'rb', 'pokemon-green': 'rb', 'pokemon-yellow': 'yellow', 'pokemon-gold': 'gs', 'pokemon-silver': 'gs', 'pokemon-crystal': 'crystal',
     'pokemon-black': 'bw', 'pokemon-white': 'bw', 'pokemon-black-2': 'b2w2', 'pokemon-white-2': 'b2w2',
+    'pokemon-x': 'xy', 'pokemon-y': 'xy', 'pokemon-omega-ruby': 'oras', 'pokemon-alpha-sapphire': 'oras',
+    'pokemon-sun': 'sm', 'pokemon-moon': 'sm', 'pokemon-ultra-sun': 'usum', 'pokemon-ultra-moon': 'usum',
   }[id] || null;
 }
 
-/** { cap, boss: { name, badge? } } for a vanilla game by badge count, or null when unknown. */
+/**
+ * { cap, boss: { key, badge?, leader?, name? } } for a vanilla game by badge count (Gen 7: trials passed – the boss
+ * then is { key: 'trial<n>', name, trial: 'totem' | 'grand' | 'trial' }, no badge), or null when unknown.
+ */
 export function vanillaCapFor(family, badgeCount) {
   const f = GYM_CAPS[family];
   if (!f || badgeCount === undefined || badgeCount === null) return null;
-  if (badgeCount < f.caps.length) return { cap: f.caps[badgeCount], boss: { key: `gym${badgeCount + 1}`, badge: badgeCount } };
+  if (badgeCount < f.caps.length) {
+    const leader = f.leaders?.[badgeCount];
+    if (f.trials) return { cap: f.caps[badgeCount], boss: { key: `trial${badgeCount + 1}`, name: leader, trial: f.kinds?.[badgeCount] || 'trial' } };
+    return { cap: f.caps[badgeCount], boss: { key: `gym${badgeCount + 1}`, badge: badgeCount, ...(leader ? { leader } : {}) } };
+  }
   for (const a of f.after) if (!a.below || badgeCount < a.below) return { cap: a.cap, boss: { key: a.name.toLowerCase(), name: a.name } };
   const last = f.after.at(-1);
   return { cap: last.cap, boss: { key: last.name.toLowerCase(), name: last.name } };

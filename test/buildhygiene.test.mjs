@@ -8,7 +8,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } from 'nod
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { prefixMapFlags, prefixMapEnv, prefixMapCmake, filesWithPath } from '../scripts/buildpaths.mjs';
-import { redact, signedConfig, CHILD_PROGRAMS, JIT_ENTITLEMENTS, TEAM_ID } from '../scripts/dist-mac-signed.mjs';
+import { redact, signedConfig, CHILD_PROGRAMS, JIT_ENTITLEMENTS, TEAM_ID, childPrograms, macArch, appDir, dmgName, LIPO_ARCH, isJavaClass } from '../scripts/dist-mac-signed.mjs';
 
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
 
@@ -100,4 +100,36 @@ test('signed macOS build: no "Open Anyway" / right-click hints for the Mac app a
     assert.doesNotMatch(s, /Open Anyway|Dennoch öffnen|not notarized|nicht notarisiert|upd\.gatekeeper/, f);
   }
   assert.ok(!homedir() || !read('scripts/dist-mac-signed.mjs').includes(homedir()), 'no home folder in the script');
+});
+
+test('signed macOS build: --arch x64 builds the Intel DMG from the darwin-x64 parts – arm64 stays the default', () => {
+  const pkg = JSON.parse(read('package.json'));
+  const base = pkg.build;
+  assert.deepEqual(signedConfig(base, { identity: 'x', out: 'o', notarize: true }).mac.target, [{ target: 'dmg', arch: ['arm64'] }]);
+  assert.deepEqual(signedConfig(base, { identity: 'x', out: 'o', notarize: true, arch: 'x64' }).mac.target, [{ target: 'dmg', arch: ['x64'] }]);
+  assert.throws(() => signedConfig(base, { identity: 'x', out: 'o', notarize: true, arch: 'universal' }), /--arch must be/);
+  assert.equal(macArch(), 'arm64');
+  assert.throws(() => macArch('ia32'), /--arch must be/);
+  // one config for both: electron-builder's ${arch} picks tools/*/darwin-arm64 or darwin-x64
+  assert.deepEqual(base.mac.extraResources.map((r) => r.from), ['tools/jre/darwin-${arch}', 'tools/ctr/darwin-${arch}', 'tools/native/darwin-${arch}']);
+  for (const r of base.mac.extraResources) assert.equal(r.to, r.from, 'bundled at the path the server looks for (<platform>-<process.arch>)');
+  assert.deepEqual(base.mac.target, [{ target: 'dmg', arch: ['arm64'] }], '`npm run dist` without an arch flag: arm64 as before');
+  assert.match(pkg.scripts.dist, /--mac dmg --arm64$/);
+  assert.match(pkg.scripts['dist:x64'], /fetch-jre\.mjs x64 .*build-ctr\.mjs --check --platform darwin-x64 .*build-native\.mjs --check --platform darwin-x64 .*--mac dmg --x64$/);
+  // names electron-builder gives them (release.mjs picks up dist/souldew-<v>-x64.dmg) – its default leaves the arch out for x64
+  assert.equal(base.dmg.artifactName, '${productName}-${version}-${arch}.${ext}');
+  assert.equal(dmgName('3.0.1', 'x64'), 'souldew-3.0.1-x64.dmg');
+  assert.equal(dmgName('3.0.1'), 'souldew-3.0.1-arm64.dmg');
+  assert.equal(appDir('x64'), 'mac');
+  assert.equal(appDir('arm64'), 'mac-arm64');
+  assert.deepEqual(childPrograms('x64'), ['tools/jre/darwin-x64/bin/java', 'tools/native/darwin-x64/retrohost', 'tools/native/darwin-x64/linkhost', 'tools/ctr/darwin-x64/ctrhost']);
+  assert.deepEqual(CHILD_PROGRAMS, childPrograms('arm64'));
+  assert.deepEqual(LIPO_ARCH, { arm64: 'arm64', x64: 'x86_64' });
+  // a Java class file shares the fat Mach-O magic – it has no architecture to check
+  assert.equal(isJavaClass(Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 61])), true);
+  assert.equal(isJavaClass(Buffer.from([0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 2])), false, 'a universal binary with 2 slices');
+  assert.equal(isJavaClass(Buffer.from([0xcf, 0xfa, 0xed, 0xfe, 7, 0, 0, 1])), false);
+  const script = read('scripts/dist-mac-signed.mjs');
+  assert.match(script, /`--\$\{arch\}`/, 'electron-builder gets --arm64 / --x64');
+  assert.match(script, /not \$\{LIPO_ARCH\[arch\]\} only/, 'the Intel build refuses Mach-O files with arm64 code');
 });

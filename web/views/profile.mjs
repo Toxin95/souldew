@@ -4,6 +4,8 @@
 // friend's (with "Invite to a run"). #/profile?edit=1 is your own in its edit state – the parts drawer of
 // views/profileedit.mjs (banner, frame, nameplate, accent, name & status, title, showcase layout, trophies, most
 // trusted, favourite game, who sees what), one Save / Cancel; souldew+ items can be tried on by everyone, never pushed.
+// The Community's parts (views/profilehub.mjs): the run chronicle with records, the comment wall, Live · Watch, Share
+// and – on someone else's profile – the ⋯ menu with Report, Mute and Block; the pinboard (views/pinboard.mjs).
 import { html, useState, useEffect, useMemo } from '/vendor/htm-preact.mjs';
 import { useApp, Led } from '../lib/ui.mjs';
 import { Icon } from '../lib/icons.mjs';
@@ -19,6 +21,9 @@ import { catalog as cosmetics } from '../lib/cosmetics/index.mjs';
 import { DEFAULT_SHOWCASE_LAYOUT } from '/shared/social.mjs';
 import { ShowcaseCase, ShowcaseLcd, ShowcaseShelf } from './showcase.mjs';
 import { ProfileEditor } from './profileedit.mjs';
+import { useHub, hubErrorText } from '../lib/hubapi.mjs';
+import { Chronicle, Wall, LiveWatch, ShareProfile, ProfileMore } from './profilehub.mjs';
+import { Pinboard } from './pinboard.mjs';
 
 const monthYear = (ms) => (ms ? new Date(ms).toLocaleDateString(document.documentElement.lang || undefined, { month: 'long', year: 'numeric' }) : '');
 const shortDate = (ms) => (ms ? new Date(ms).toLocaleDateString(document.documentElement.lang || undefined, { month: 'short', year: 'numeric' }) : '');
@@ -116,6 +121,8 @@ export function ProfileView() {
   const [asked, setAsked] = useState(false);
   const [layoutBusy, setLayoutBusy] = useState(false);
   const { data: friends, reload: reloadFriends } = useFriends(!!acct.session?.signedIn);
+  // the Community's settings of your own (chronicle on?, the public page's link) – views/profilehub.mjs
+  const hubMe = useHub('/me', { enabled: !!acct.session?.signedIn && own });
   useEffect(() => {
     setOther(null);
     setError(null);
@@ -164,8 +171,14 @@ export function ProfileView() {
   const plusBanner = !own && prof.banner ? cosmetics().banners.find((b) => b.id === prof.banner && b.plus) : null;
   const bannerNote = plusBanner ? html`<a class="pf-banner-note" href="#/plus" onClick=${(e) => { e.preventDefault(); navigate('plus'); }}>
     <${PlusMark} title="" /><span>${t('pf.plusBanner', '{name} · a souldew+ banner', { name: plusBanner.name })}</span></a>` : null;
-  const actions = own ? html`<button class="btn ghost" onClick=${() => edit()}><${Icon} name="user" size=${14} />${t('pf.edit', 'Edit profile')}</button>`
-    : prof.relationship === 'friend' ? html`<button class="btn go" onClick=${() => setInviting(true)}><${Icon} name="link" size=${14} />${t('fr.inviteTo', 'Invite to a run')}</button>` : null;
+  const actions = own ? html`<${ShareProfile} url=${hubMe.data?.profile_url} /><button class="btn ghost" onClick=${() => edit()}><${Icon} name="user" size=${14} />${t('pf.edit', 'Edit profile')}</button>`
+    : html`${prof.relationship === 'friend' && html`<${LiveWatch} userId=${prof.id} /><button class="btn go" onClick=${() => setInviting(true)}><${Icon} name="link" size=${14} />${t('fr.inviteTo', 'Invite to a run')}</button>`}
+      <${ProfileMore} user=${prof} />`;
+  // the Community's parts: yours once its settings are read (or say why they aren't)
+  const hubParts = own && !hubMe.data ? (hubMe.error ? html`<p class="small muted" role="status">${hubErrorText(hubMe.error)}</p>` : null)
+    : html`<${Pinboard} userId=${prof.id} own=${own} name=${prof.name} />
+      <${Chronicle} userId=${prof.id} own=${own} name=${prof.name} hubMe=${hubMe.data} />
+      <${Wall} userId=${prof.id} own=${own} name=${prof.name} me=${acct.me} hubMe=${hubMe.data} />`;
   return html`<div class="stack-l profile" style=${accent ? `--acc:${accent}` : ''}>
     ${!own && html`<nav class="pf-crumbs small" aria-label=${t('pf.crumbs', 'Breadcrumb')}><a href="#/friends">${t('nav.friends', 'Friends')}</a><span aria-hidden="true">›</span><span>${prof.name}</span></nav>`}
     <${Masthead} prof=${prof} presence=${presence} accent=${accent} actions=${actions} meta=${meta} bannerNote=${bannerNote} />
@@ -178,6 +191,7 @@ export function ProfileView() {
       <div class="pf-main stack-l">
         <${NowCard} presence=${presence} own=${own ? acct.me?.privacy?.presence : null} name=${prof.name} onAsk=${ask} asked=${asked} />
         ${prof.stats && html`<${RunHistory} stats=${prof.stats} title=${own ? t('pf.history', 'Run history') : t('pf.theirRuns', '{name}’s runs', { name: prof.name })} />`}
+        ${hubParts}
       </div>
       ${layout === 'lcd' ? html`<${ShowcaseLcd} ...${scProps} />` : layout === 'shelf' ? html`<${ShowcaseShelf} ...${scProps} />` : null}
     </div>

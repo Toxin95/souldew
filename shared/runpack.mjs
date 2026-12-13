@@ -20,7 +20,13 @@
 // SoulLink – 2.8 drops the unknown mode (its checkPack: "damaged") or, worse, a build that ignored it would track
 // encounters and kill Pokémon in the player's own game. A Play together travels as @5, which 2.8.x refuses with
 // "update to 3.0.0" (their packFormatState says 'newer').
+// 3.1 adds the challenge modes (shared/modes.mjs: Hardcore Roulette, Type lottery, Boss sudden death, Tight caps, the
+// Bomb, Random link). A 3.0 app keeps rules it doesn't know in the doc but plays by none of them: its player's deaths
+// wouldn't end the run, its caps would be 5 higher, it would never draw – the players would be playing two different
+// runs. A run with any of them travels as @6, which 3.0 refuses with "update to 3.1.0" (packFormatState: 'newer').
+// Runs without them keep their format, so 3.0 players can still join them.
 import { shinyKnownTo280 } from './shiny.mjs';
+import { usesNewModes, MODES_MIN_VERSION } from './modes.mjs';
 import { TMS_FOLLOW_MOVES } from './randomizer-options.mjs';
 
 export const PACK_FORMAT = 'soullink-studio/run-pack@1';
@@ -28,8 +34,9 @@ export const PACK_FORMAT_SHINY = 'soullink-studio/run-pack@2';
 export const PACK_FORMAT_SHINY_ANY = 'soullink-studio/run-pack@3';
 export const PACK_FORMAT_TMS = 'soullink-studio/run-pack@4';
 export const PACK_FORMAT_TOGETHER = 'soullink-studio/run-pack@5';
+export const PACK_FORMAT_MODES = 'soullink-studio/run-pack@6';
 /** Formats this app reads. */
-export const PACK_FORMATS = [PACK_FORMAT, PACK_FORMAT_SHINY, PACK_FORMAT_SHINY_ANY, PACK_FORMAT_TMS, PACK_FORMAT_TOGETHER];
+export const PACK_FORMATS = [PACK_FORMAT, PACK_FORMAT_SHINY, PACK_FORMAT_SHINY_ANY, PACK_FORMAT_TMS, PACK_FORMAT_TOGETHER, PACK_FORMAT_MODES];
 /** The first version that knows Play together. */
 export const TOGETHER_MIN_VERSION = '3.0.0';
 /** The first version that reads a pack with a shiny rate (one of the presets). */
@@ -45,9 +52,13 @@ export const needsTmsFollow = (m) => m?.randomizer?.enabled !== false && m?.rand
 /** Does the SoulLink's host want nothing to count before the first Poké Balls – a rule 2.8.2 apps don't keep? */
 export const needsBallsRule = (m) => m?.mode !== 'nuzlocke' && m?.rules?.startAtBalls === true;
 
+/** Does the run use a challenge mode 3.0 apps don't know (shared/modes.mjs)? */
+export const needsModes = (m) => m?.mode !== 'together' && usesNewModes(m?.rules, m?.mode || 'soullink');
+
 /** What a run pack of manifest `m` needs: its format and, for a new format, the version that reads it. */
 export function packFormatOf(m) {
   if (m?.mode === 'together') return { format: PACK_FORMAT_TOGETHER, minVersion: TOGETHER_MIN_VERSION };
+  if (needsModes(m)) return { format: PACK_FORMAT_MODES, minVersion: MODES_MIN_VERSION };
   if (needsTmsFollow(m) || needsBallsRule(m)) return { format: PACK_FORMAT_TMS, minVersion: TMS_MIN_VERSION };
   if (!m?.shiny) return { format: PACK_FORMAT };
   return shinyKnownTo280(m.shiny) ? { format: PACK_FORMAT_SHINY, minVersion: SHINY_MIN_VERSION } : { format: PACK_FORMAT_SHINY_ANY, minVersion: SHINY_ANY_MIN_VERSION };

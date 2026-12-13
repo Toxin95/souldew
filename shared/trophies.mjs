@@ -6,6 +6,9 @@
 // A digest only holds what the run doc really records (catches, deaths with their killer, badges, the run's end,
 // evolutions, cheats, the last live party), so every achievement here is one the app can actually detect.
 
+import { systemGeneration } from './romid.mjs';
+import { activeModes, NEW_MODES } from './modes.mjs';
+
 /** National dex ranges by generation – the "regional" dexes of the games souldew plays. */
 export const GENERATIONS = [
   { gen: 1, region: 'Kanto', from: 1, to: 151 },
@@ -202,7 +205,7 @@ export function digestRun(manifest, entries, slot, opts = {}) {
   const badges = imported ? Object.keys(badgeAt).length : Math.max(lives[me]?.badges || 0, ...Object.keys(badgeAt).map(Number), 0);
   return {
     id: str(manifest?.id, 16), name: str(manifest?.name, 80), mode, players: slots.length, me, names,
-    gameId: str(game.id || manifest?.base?.gameId, 60) || null, gen: opts.gen || num(game.generation) || { gb: 1, gbc: 2, gba: 3, nds: 4, '3ds': 6 }[game.system] || null,
+    gameId: str(game.id || manifest?.base?.gameId, 60) || null, gen: opts.gen || num(game.generation) || systemGeneration(game.system, game.code) || null,
     randomized: manifest?.randomizer ? manifest.randomizer.enabled !== false : false, hack: !!(manifest?.patch || game.hackId || game.hackName),
     // a game with a higher shiny rate (shared/shiny.mjs): its shinies fill the Pokédex but earn no shiny trophies
     shinyBoost: !!manifest?.shiny?.rate && manifest.shiny.rate !== 8192,
@@ -210,7 +213,9 @@ export function digestRun(manifest, entries, slot, opts = {}) {
     status: st?.state ? { state: st.state, reason: str(st.reason, 20) || null, at: num(st.at), by: str(st.by, 4) || null } : null,
     rules: { hardcore: rules.levelCaps === 'strict' && rules.noBattleItems === true && rules.setMode === true, levelCaps: !!rules.levelCaps, deathless: !!rules.deathless,
       // SoulLink's default type clause is 'global', a solo Nuzlocke's 'off' (shared/rules.mjs)
-      typeClause: str(rules.typeClause, 10) || (mode === 'soullink' ? 'global' : 'off') },
+      typeClause: str(rules.typeClause, 10) || (mode === 'soullink' ? 'global' : 'off'),
+      // the challenge modes (shared/modes.mjs) the run played with – lives aside, those are older than the modes
+      modes: activeModes(rules, mode).filter((id) => NEW_MODES.includes(id)) },
     capBreaks: Object.keys(doc).filter((k) => k.startsWith(`capbreak:${me}:`)).length,
     badges, badgeAt, bosses, catches, missed, partners, deaths, evolutions, cheats, cheatUses, masterBallAt, lives,
     ...(imported ? { imported: true, importedAt: Math.min(...imports.map((x) => x.at)) } : {}),
@@ -435,6 +440,7 @@ export const ACHIEVEMENTS = [
   { id: 'byTheBook', cat: 'skill', rarity: 'epic', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && d.mode === 'nuzlocke' && d.rules.levelCaps && d.capBreaks === 0).map((d) => d.status), () => true)) },
   { id: 'fullTeamWin', cat: 'skill', rarity: 'uncommon', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && (d.lives[d.me]?.party || []).length >= 6).map((d) => d.status), () => true)) },
   { id: 'phoenix', cat: 'skill', rarity: 'epic', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && d.deaths.length >= 10).map((d) => d.status), () => true)) },
+  { id: 'modeWin', cat: 'skill', rarity: 'rare', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && d.rules.modes?.length).map((d) => d.status), () => true)) },
   { id: 'noCheatWin', cat: 'skill', rarity: 'uncommon', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && !d.cheats && !d.cheatUses).map((d) => d.status), () => true)) },
 
   // ---- SoulLink ------------------------------------------------------------
@@ -495,6 +501,9 @@ export const ACHIEVEMENTS = [
   // one Bidoof in the winning team – six of them would clash with the dupes clause
   { id: 'bidoof', cat: 'fun', rarity: 'rare', check: (c) => flag(firstBy(c.digests.filter((d) => won(d) && (d.lives[d.me]?.party || []).some((m) => BIDOOF.has(m.species))).map((d) => d.status), () => true)) },
   { id: 'speedrun', cat: 'fun', rarity: 'rare', hidden: true, check: (c) => flag(firstBy(c.digests.filter((d) => failed(d) && d.createdAt && d.status.at && d.status.at - d.createdAt < 30 * 60000).map((d) => d.status), () => true)) },
+  // a run a challenge mode ended (shared/modes.mjs rouletteVerdict / bombVerdict → run:status.reason)
+  { id: 'rouletteOut', cat: 'fun', rarity: 'uncommon', check: (c) => flag(firstBy(c.digests.filter((d) => failed(d) && d.status.reason === 'roulette').map((d) => d.status), () => true)) },
+  { id: 'bombOut', cat: 'fun', rarity: 'uncommon', check: (c) => flag(firstBy(c.digests.filter((d) => failed(d) && d.status.reason === 'bomb').map((d) => d.status), () => true)) },
   { id: 'cemetery', cat: 'fun', rarity: 'uncommon', target: 50, check: (c) => { const x = c.catches.filter((m) => m.dead); return count(x.length, x.map((m) => m.diedAt), 50); } },
   { id: 'lavender', cat: 'fun', rarity: 'epic', target: 100, check: (c) => { const x = c.catches.filter((m) => m.dead); return count(x.length, x.map((m) => m.diedAt), 100); } },
   { id: 'butterfingers', cat: 'fun', rarity: 'uncommon', target: 10, check: (c) => { const m = c.digests.flatMap((d) => d.missed); return count(m.length, m.map((x) => x.at), 10); } },

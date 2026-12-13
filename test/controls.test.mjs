@@ -9,14 +9,17 @@ const AZERTY = tableLayout('azerty');
 const LAYOUTS = { QWERTY, QWERTZ, AZERTY };
 // what the Keyboard Map API would report for a real German keyboard
 const realQwertz = { id: 'system', real: true, get: (c) => QWERTZ.get(c) };
-const labels = (m, lay) => BUTTONS.map((b) => keyLabel(m[b.id], lay)).join(' ');
+// (the 3DS Circle Pad keys have no key in any preset – ticket #69: the direction keys move it where the game walks with it)
+const KEYED = BUTTONS.filter((b) => !b.stick);
+const labels = (m, lay) => KEYED.map((b) => keyLabel(m[b.id], lay)).join(' ');
 
 test('every preset binds all 12 buttons, distinct, bindable and never on a default shortcut – on every layout', () => {
   for (const p of PRESETS) {
-    assert.deepEqual(Object.keys(p.keys).sort(), BUTTONS.map((b) => b.id).sort(), p.id);
+    assert.deepEqual(Object.keys(p.keys).sort(), KEYED.map((b) => b.id).sort(), p.id);
     for (const [name, lay] of Object.entries(LAYOUTS)) {
       const m = presetMap(p.id, lay);
-      const codes = BUTTONS.map((b) => m[b.id].keyCode);
+      for (const b of BUTTONS.filter((x) => x.stick)) assert.equal(m[b.id], null, `${p.id}: ${b.id} has no key`);
+      const codes = KEYED.map((b) => m[b.id].keyCode);
       assert.equal(new Set(codes).size, codes.length, `${p.id} on ${name}: doubled key`);
       for (const c of codes) {
         assert.ok(bindable(c), `${p.id} on ${name}: ${c} not bindable`);
@@ -24,7 +27,7 @@ test('every preset binds all 12 buttons, distinct, bindable and never on a defau
       // picking a preset leaves every shortcut on its default keys (the presets keep off them)
       for (const mac of [true, false]) assert.deepEqual(resolveHotkeys(m, lay, mac), resolveHotkeys(null, lay, mac), `${p.id} on ${name}: a shortcut gave way`);
       // the app's letter shortcuts match on the printed character – none of them may be printed on a preset key
-      for (const b of BUTTONS) assert.ok(!/^[fmprt]$/i.test(m[b.id].key), `${p.id} on ${name}: ${b.id} prints ${m[b.id].key}`);
+      for (const b of KEYED) assert.ok(!/^[fmprt]$/i.test(m[b.id].key), `${p.id} on ${name}: ${b.id} prints ${m[b.id].key}`);
       assert.deepEqual(resolve(m, lay), m, `${p.id} on ${name} survives resolve()`);
     }
   }
@@ -32,7 +35,7 @@ test('every preset binds all 12 buttons, distinct, bindable and never on a defau
 
 test('the arrow-key preset is the classic default on QWERTY', () => {
   const m = presetMap('arrows', QWERTY);
-  for (const b of BUTTONS) assert.equal(m[b.id].keyCode, b.keyCode, b.id);
+  for (const b of KEYED) assert.equal(m[b.id].keyCode, b.keyCode, b.id);
   assert.deepEqual(defaults(QWERTY), m);
   assert.deepEqual(ejsControls(null, QWERTY), ejsControls(m, QWERTY));
 });

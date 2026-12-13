@@ -9,6 +9,13 @@
 //   main thread (≈ 240 ms on an M1). The game's player made that first one – while the device faded in. The stage makes
 //   (and closes) one in its set-up, before anything moves; the player's own then takes ≈ 1 ms. Silent: nothing is
 //   connected to it.
+// - primeAudio: on a Mac with several audio devices (USB interfaces, a virtual NDI device, AirPods, a webcam's
+//   microphone) that first AudioContext waited 0.7–1.6 s, not 240 ms – and warmAudio's wait froze the play view right
+//   after Play (the game's own start waits with it: the player page runs on the same thread). Listing the media devices
+//   starts the same audio service ASYNCHRONOUSLY (measured: never more than 27 ms on the main thread, done after
+//   2–4 s; the AudioContext after it: 2–7 ms, still ≈ 10 ms five minutes later). The app does that at its start
+//   (app.mjs), so by the time a game starts the warm-up costs nothing. Only the count of devices comes back –
+//   no labels, no permission asked: the app denies camera and microphone (electron/main.mjs), the list is merely masked.
 // - pixelRatioFor: the camera's push-in fills the canvas with the shell's physical plastic (clearcoat, sheen, the soft
 //   shadows; the Clear shell's transmission on top), drawn with MSAA – at the Retina's 2× in a 1280 × 800 window that
 //   is ≈ 2.1 million pixels a frame and the GPU fell behind in the last half second (33–67 ms frames, never on the main
@@ -17,6 +24,10 @@
 // - Settle: the first frames of a new WebGL scene still do first-use work on the GPU (pipelines, uploads) – one took
 //   450 ms, and the device jumped from its first frame into the middle of its fade-in. The clock starts only once two
 //   frames in a row came in time (the device is still invisible then), or after SETTLE_MAX ms.
+// - holdSettle: a game that starts slower than the animation (a DS / 3DS game, a busy computer) makes the lit panel hold
+//   at the hand-over; its first frames came in right as the push went on, and the frames after them dropped (27–53 ms,
+//   one or two each launch). The panel now holds until two frames in a row came in time after the game's first one (at
+//   most HOLD_SETTLE_MAX ms) – a still picture waiting a few frames longer, where no one sees it.
 // - afterHandover: freeing the scene (its programs, textures and WebGL context: ≈ 50–60 ms) ran on the hand-over's frame;
 //   now it runs once the game's picture is up, in a moment the page is idle.
 
@@ -56,6 +67,14 @@ export function settle(start, { ok = 25, max = SETTLE_MAX } = {}) {
   };
 }
 
+/** how long the held panel waits at most, once the game is there, for its frames to come in time again */
+export const HOLD_SETTLE_MAX = 250;
+/**
+ * The hand-over's hold, once the game's first frame is in (launchstage.mjs): the next frames carry the game's start – the
+ * push goes on once two in a row came in time, or after HOLD_SETTLE_MAX ms.
+ */
+export const holdSettle = (start) => settle(start, { max: HOLD_SETTLE_MAX });
+
 let audioWarm = false;
 /**
  * Start the browser's audio service now (a closed, unconnected AudioContext), once per page. Returns true when it made
@@ -72,8 +91,26 @@ export function warmAudio(AC = globalThis.AudioContext || globalThis.webkitAudio
     return false; // no audio device: the game's player copes with that on its own
   }
 }
-/** (tests) forget that the audio was warmed */
-export const resetAudioWarm = () => { audioWarm = false; };
+/** (tests) forget that the audio was warmed or primed */
+export const resetAudioWarm = () => { audioWarm = false; primed = null; };
+
+let primed = null;
+/**
+ * Start the browser's audio service in the background (navigator.mediaDevices.enumerateDevices – asynchronous, unlike
+ * an AudioContext), once per page: afterwards the first AudioContext (warmAudio, the game's player, the app's sounds) is
+ * made in milliseconds. → the promise (resolves true once done, false without media devices / on an error). `md` for
+ * the tests.
+ */
+export function primeAudio(md = globalThis.navigator?.mediaDevices) {
+  if (primed) return primed;
+  if (typeof md?.enumerateDevices !== 'function') return (primed = Promise.resolve(false));
+  try {
+    primed = Promise.resolve(md.enumerateDevices()).then(() => true, () => false);
+  } catch {
+    primed = Promise.resolve(false);
+  }
+  return primed;
+}
 
 /**
  * Run fn after the hand-over: two frames on (the game's picture is on screen), then when the page is idle (at most

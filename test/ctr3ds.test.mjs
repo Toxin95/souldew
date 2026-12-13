@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { familyOf, romfsFile, garcFile, lz11, ctrZonePlaces } from '../shared/live/ctrzones.mjs';
 import { readLocation, locationLabel, canReadLocation } from '../shared/live/location.mjs';
+import { regionsFor } from '../shared/live/parse.mjs';
 import { cciWithRomfs, garc, lz11Literal } from './fixtures/ctr.mjs';
 import { romFeatures } from '../shared/live/features.mjs';
 
@@ -144,6 +145,8 @@ test('what souldew reads in a 3DS game: its header finds the memory table entry 
   const f = romFeatures(d, addresses);
   for (const k of ['party', 'items', 'moves', 'location', 'battle', 'catch', 'types']) assert.equal(f[k], 'yes', k);
   assert.equal(f.caps, 'no');
+  // (the play view and the library pass curatedCaps for a 3DS game of a family with curated caps – X/Y, ORAS, SM, USUM)
+  assert.equal(romFeatures(d, addresses, { curatedCaps: true }).caps, 'yes');
   // no zone table: no place, the rest still
   writeFileSync(file, cciWithRomfs({}, {}));
   const g = romFeatures(ctrData(file), addresses);
@@ -175,6 +178,30 @@ test('the place sign: the zone the game reports → the place, once the live par
   assert.equal(readLocation(maps, oras, read(0), ctx), null);
   assert.equal(readLocation(maps, oras, read(77), ctx), null);
   assert.equal(readLocation(maps, oras, () => null, ctx), null);
+});
+
+test('the place sign, Omega Ruby/Alpha Sapphire: a zone 0 (not set) isn’t Littleroot Town – the save data’s zone instead (1.0)', () => {
+  const oras = addresses.games.find((g) => g.id === 'oras');
+  // the ROM's table: zones 0–6 all name Littleroot Town (170) – the town itself is zone 6; Seafloor Cavern 294
+  const places = [170, 170, 170, 170, 170, 170, 170];
+  places[98] = 294;
+  const rom = { gen: 6, ctr: { family: 'oras', places } };
+  const zoneAt = Number(oras.zoneAddr);
+  const v10 = oras.partyAddrs.findIndex((a) => a.version === '1.0');
+  const saveAt = Number(oras.partyAddrs[v10].zoneSave);
+  assert.equal(saveAt, 0x08c6a7b2, 'Omega Ruby 1.0: the Situation block’s zone, checked live');
+  const read = (z, s) => (addr, len) => (len === 2 && addr === zoneAt ? Uint8Array.of(z & 0xff, z >> 8) : len === 2 && addr === saveAt ? Uint8Array.of(s & 0xff, s >> 8) : null);
+  const ctx = { rom, state: { g67Len: 6, g67: v10 } };
+  assert.deepEqual(readLocation(maps, oras, read(0, 98), ctx), { gen: 6, id: 294, map: 98, saved: true, romName: null });
+  assert.deepEqual(readLocation(maps, oras, read(6, 98), ctx), { gen: 6, id: 170, map: 6, romName: null }, 'a zone that is set wins');
+  assert.equal(readLocation(maps, oras, read(0, 0), ctx), null, 'neither set: no place rather than Littleroot Town');
+  // the update (1.4) has no save address checked: no place
+  assert.equal(readLocation(maps, oras, read(0, 98), { rom, state: { g67Len: 6, g67: 1 - v10 } }), null);
+  // and the 3DS player watches it – in the region of 1.0's badge byte: no more regions than before (16 at most, the
+  // bag and party searches count on it)
+  const regions = regionsFor(oras);
+  assert.equal(regions.length, 7);
+  assert.ok(regions.some((r) => r.addr <= saveAt && saveAt + 2 <= r.addr + r.len && r.addr <= 0x08c6ddd4 && 0x08c6ddd5 <= r.addr + r.len));
 });
 
 test('host messages: framed { u32 type, u32 length, payload } – split across chunks', () => {

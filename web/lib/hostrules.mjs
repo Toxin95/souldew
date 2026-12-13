@@ -2,25 +2,29 @@
 // host's signature for its timestamp, and the host's app writes them signed (the key is on its server – POST
 // /api/runs/:id/rules). A solo Nuzlocke has no host key: nothing changes there.
 import { api } from './api.mjs';
-import { HOST_DOC_KEY, isHostKey, signedFor, rulesPayload, verifyHostRules, unsigned, hostSlotOf, canEditRules } from '/shared/hostrules.mjs';
+import { HOST_DOC_KEY, isHostKey, signedFor, rulesPayload, drawPayload, verifyHostRules, verifyHostDraw, unsigned, hostSlotOf, canEditRules } from '/shared/hostrules.mjs';
+import { isDrawKey } from '/shared/modes.mjs';
 import { runMode } from '/shared/slots.mjs';
 
 export { canEditRules };
 
 /**
  * The doc guard (RunDoc.guard) of run `runId`. `doc.hostKey` is the host's public key – unknown (a run whose host is
- * still on an older version): everything is taken, as before. Known: a `rules` entry only with a valid signature for its
- * timestamp, and a `host` announcement only with that same key.
+ * still on an older version): everything is taken, as before. Known: a `rules` entry and a challenge mode's random draw
+ * (`draw:…`, shared/modes.mjs) only with a valid signature for its timestamp, and a `host` announcement only with that
+ * same key. (A draw taken back – null – needs none: nothing is drawn then, the host draws again.)
  */
 export function hostGuard(doc, runId) {
   const checked = new Map(); // payload + signature → 'signed' / true / false
   return (key, e) => {
     if (key === HOST_DOC_KEY) return !doc.hostKey || e.v?.key === doc.hostKey;
-    if (key !== 'rules' || !doc.hostKey) return true;
+    const draw = isDrawKey(key);
+    if ((key !== 'rules' && !draw) || !doc.hostKey) return true;
+    if (draw && (e.v === null || e.v === undefined)) return true;
     if (!signedFor(e.v, e.t)) return false;
-    const id = `${e.v.sig}\n${rulesPayload(runId, e.v)}`;
+    const id = `${e.v.sig}\n${draw ? drawPayload(runId, key, e.v) : rulesPayload(runId, e.v)}`;
     if (checked.has(id)) return checked.get(id);
-    return verifyHostRules(runId, doc.hostKey, e.v, e.t).then((ok) => {
+    return (draw ? verifyHostDraw(runId, doc.hostKey, key, e.v, e.t) : verifyHostRules(runId, doc.hostKey, e.v, e.t)).then((ok) => {
       // 'signed': the host's – taken at the exact timestamp it was signed for (RunDoc.merge doesn't clamp it then).
       // A browser without Ed25519 can't check – it takes a signed entry, as it took every entry before (clamped).
       const yes = ok === true ? 'signed' : ok !== false;
@@ -38,7 +42,23 @@ export function hostGuard(doc, runId) {
  * host's doc refused and so never moved its clock past) kept the host's signed rules out on that computer.
  */
 export function hostOutranks(doc) {
-  return (key, a, b) => key === 'rules' && !!doc.hostKey && !!a && !!b && signedFor(a.v, a.t) && !signedFor(b.v, b.t);
+  return (key, a, b) => (key === 'rules' || isDrawKey(key)) && !!doc.hostKey && !!a && !!b && signedFor(a.v, a.t) && !signedFor(b.v, b.t);
+}
+
+/**
+ * The host writes a random draw of the challenge modes (shared/modes.mjs) under doc key `key`: signed by this
+ * computer's server for a timestamp newer than anything in the doc, then written at it. A solo Nuzlocke (no host key):
+ * written as it is. Resolves to the stored value; throws when this computer isn't the host's.
+ */
+export async function writeHostDraw(doc, manifest, key, value) {
+  if (!doc.hostKey) {
+    doc.set(key, value);
+    return value;
+  }
+  const after = Math.max(doc.clock || 0, doc.entries[key]?.t || 0);
+  const res = await api.post(`/api/runs/${manifest.id}/draw`, { key, value: unsigned(value), after });
+  doc.setAt(key, res.value, res.value.rev);
+  return res.value;
 }
 
 /**

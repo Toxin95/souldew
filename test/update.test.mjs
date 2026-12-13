@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { parseVersion, compareVersions, isNewer, isAllowedUrl, validateFeed, updateAction, digestsMatch, feedUrlFrom, dmgAssetName, winAssetName, assetFor, platformKey, actionFor } from '../shared/update.mjs';
 import { fetchChecked, nsisInstallDir, installerArgs, launchInstaller, windowsInstallPlan, cleanupWorkDir } from '../electron/update-core.mjs';
 import { sha256File, verifyFile, fetchFeed, downloadFile, bundleFromExe, isTranslocated, stagingDirFor, canReplace, swapBundle, cleanupStaging } from '../electron/update-core.mjs';
-import { changelogSection, buildFeed } from '../scripts/release.mjs';
+import { changelogSection, buildFeed, args as releaseArgs } from '../scripts/release.mjs';
 
 const TMP = mkdtempSync(join(tmpdir(), 'sls-update-'));
 test.after(() => rmSync(TMP, { recursive: true, force: true }));
@@ -535,4 +535,148 @@ test('Windows: cleaning up old downloads never removes the current one and skips
   cleanupWorkDir(join(TMP, 'does-not-exist')); // no folder: nothing to do
   cleanupWorkDir(dir);
   assert.deepEqual(readdirSync(dir), []);
+});
+
+// ---- the Intel Mac build (3.0.1): its own DMG under assets['darwin-x64'], never the arm64 one -------------------------
+const X64_URL = 'https://github.com/o/r/releases/download/v2.1.0/souldew-2.1.0-x64.dmg';
+const x64Asset = (over = {}) => ({ name: 'souldew-2.1.0-x64.dmg', url: X64_URL, sha256: 'd'.repeat(64), size: 4321, ...over });
+
+test('Intel Mac: assetFor gives the darwin-x64 DMG – and nothing when the release has none (no arm64 fallback)', () => {
+  const withX64 = validateFeed(feed({ assets: { 'win32-x64': winAsset(), 'darwin-x64': x64Asset() } }));
+  const armOnly = validateFeed(feed({ assets: { 'win32-x64': winAsset() } }));
+  assert.deepEqual(withX64.assets['darwin-x64'], x64Asset());
+  assert.deepEqual(assetFor(withX64, 'darwin', 'x64'), x64Asset());
+  assert.equal(assetFor(armOnly, 'darwin', 'x64'), null, 'an Intel app never gets the top-level (arm64) DMG');
+  assert.equal(assetFor(validateFeed(feed()), 'darwin', 'x64'), null, 'nor from a 2.0-style feed');
+  // Apple Silicon: unchanged – the top level, whatever else the feed carries
+  assert.deepEqual(assetFor(withX64, 'darwin', 'arm64'), { url: feed().url, sha256: SHA, size: 1234, name: 'souldew-2.1.0-arm64.dmg' });
+  assert.deepEqual(assetFor(armOnly, 'darwin', 'arm64'), assetFor(withX64, 'darwin', 'arm64'));
+  // so a release without the Intel DMG is no update for Intel Macs, one with it is
+  assert.equal(updateAction(armOnly, '2.0.0', { platform: 'darwin', arch: 'x64' }), 'none');
+  assert.equal(updateAction(withX64, '2.0.0', { platform: 'darwin', arch: 'x64' }), 'install');
+  assert.equal(updateAction(withX64, '2.1.0', { platform: 'darwin', arch: 'x64' }), 'none');
+  assert.equal(updateAction(armOnly, '2.0.0', { platform: 'darwin', arch: 'arm64' }), 'install');
+  // minVersion means "by hand" on every Mac (the bundle swap), Intel included
+  const old = validateFeed(feed({ minVersion: '2.0.5', assets: { 'darwin-x64': x64Asset() } }));
+  assert.equal(actionFor(old, '2.0.0', { platform: 'darwin', arch: 'x64' }), 'manual');
+  assert.equal(dmgAssetName('2.1.0', 'x64'), 'souldew-2.1.0-x64.dmg');
+  assert.equal(dmgAssetName('2.1.0'), 'souldew-2.1.0-arm64.dmg');
+});
+
+test('Intel Mac: a malformed darwin-x64 entry makes the feed invalid', () => {
+  const bad = [
+    { 'darwin-x64': null }, { 'darwin-x64': x64Asset({ name: 'souldew-2.1.0-win-x64-setup.exe', url: WIN_URL }) },
+    { 'darwin-x64': x64Asset({ url: X64_URL.replace('https:', 'http:') }) }, { 'darwin-x64': x64Asset({ url: 'https://github.com/o/r/souldew-2.1.0-arm64.dmg' }) },
+    { 'darwin-x64': x64Asset({ sha256: 'xyz' }) }, { 'darwin-x64': x64Asset({ size: 0 }) },
+  ];
+  for (const assets of bad) assert.throws(() => validateFeed(feed({ assets })), (e) => e.code === 'BAD_FEED', JSON.stringify(assets));
+});
+
+test('release: the Intel DMG goes into the feed as assets[\'darwin-x64\'], the arm64 DMG stays the top level', () => {
+  const dmg = { sha256: 'a'.repeat(64), size: 111 };
+  const macX64 = { sha256: 'E'.repeat(64), size: 333 };
+  const f = buildFeed({ version: '3.0.1', notes: 'Intel', repo: 'o/r', dmg, macX64, pubDate: '2026-11-28T00:00:00.000Z' });
+  assert.equal(f.url, 'https://github.com/o/r/releases/download/v3.0.1/souldew-3.0.1-arm64.dmg');
+  assert.equal(f.sha256, 'a'.repeat(64));
+  assert.deepEqual(f.assets, { 'darwin-x64': { name: 'souldew-3.0.1-x64.dmg', url: 'https://github.com/o/r/releases/download/v3.0.1/souldew-3.0.1-x64.dmg', sha256: 'e'.repeat(64), size: 333 } });
+  assert.deepEqual(assetFor(validateFeed(f), 'darwin', 'x64'), f.assets['darwin-x64']);
+  assert.equal(assetFor(validateFeed(f), 'darwin', 'arm64').url, f.url);
+  // with every platform: each its own entry
+  const all = buildFeed({ version: '3.0.1', notes: 'x', repo: 'o/r', dmg, macX64, win: { sha256: 'b'.repeat(64), size: 222 }, linux: { sha256: 'c'.repeat(64), size: 444 } });
+  assert.deepEqual(Object.keys(all.assets).sort(), ['darwin-x64', 'linux-x64', 'win32-x64']);
+  // without it: exactly as before (no darwin-x64 key)
+  assert.equal('assets' in buildFeed({ version: '3.0.1', notes: 'x', repo: 'o/r', dmg }), false);
+});
+
+test('backward compatible: an installed arm64 souldew 3.0.1 reads a signed feed with the Intel entry as before', async () => {
+  // test/fixtures/update-3.0.1 is shared/update.mjs of the released 3.0.1 (tag v3.0.1), byte for byte.
+  const v301 = await import('./fixtures/update-3.0.1/shared/update.mjs');
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { signFeed, publicKeyBase64, verifyFeedSignature } = await import('../electron/update-core.mjs');
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const pub = publicKeyBase64(privateKey);
+  const built = buildFeed({ version: '3.0.2', notes: 'x', repo: 'souldewapp/souldew', dmg: { sha256: 'a'.repeat(64), size: 123 }, macX64: { sha256: 'd'.repeat(64), size: 456 },
+    win: { sha256: 'b'.repeat(64), size: 789 } });
+  const published = JSON.parse(JSON.stringify(signFeed(built, privateKey), null, 2));
+  // the signature covers the new entry for the old code's canonical form too …
+  assert.equal(v301.canonicalFeed(published), (await import('../shared/update.mjs')).canonicalFeed(published));
+  assert.ok(verifyFeedSignature(published, pub));
+  // … 3.0.1 drops the key it doesn't know and keeps offering the arm64 DMG to Apple Silicon Macs
+  const seen = v301.validateFeed(published);
+  assert.equal('darwin-x64' in seen.assets, false);
+  assert.equal(v301.assetFor(seen, 'darwin', 'arm64').url, 'https://github.com/souldewapp/souldew/releases/download/v3.0.2/souldew-3.0.2-arm64.dmg');
+  assert.equal(v301.actionFor(seen, '3.0.1', { platform: 'darwin', arch: 'arm64' }), 'install');
+  assert.equal(v301.assetFor(seen, 'win32', 'x64').name, 'souldew-3.0.2-win-x64-setup.exe');
+  // the new code: arm64 the same, Intel its own DMG
+  const now = validateFeed(published);
+  assert.deepEqual(assetFor(now, 'darwin', 'arm64'), v301.assetFor(seen, 'darwin', 'arm64'));
+  assert.equal(assetFor(now, 'darwin', 'x64').url, 'https://github.com/souldewapp/souldew/releases/download/v3.0.2/souldew-3.0.2-x64.dmg');
+  // a changed Intel hash breaks the signature
+  const tampered = { ...published, assets: { ...published.assets, 'darwin-x64': { ...published.assets['darwin-x64'], sha256: 'f'.repeat(64) } } };
+  assert.throws(() => verifyFeedSignature(tampered, pub), (e) => e.code === 'BAD_SIGNATURE');
+});
+
+test('release: the command line takes --dmg-x64 path and --no-mac-x64', () => {
+  assert.deepEqual(releaseArgs(['--dmg', 'a.dmg', '--dmg-x64', 'b.dmg']), { dmg: 'a.dmg', 'dmg-x64': 'b.dmg' });
+  assert.deepEqual(releaseArgs(['--dmg-x64=b.dmg', '--no-mac-x64', '--no-win']), { 'dmg-x64': 'b.dmg', 'no-mac-x64': true, 'no-win': true });
+  assert.throws(() => releaseArgs(['--dmg-x64']), /needs a value/);
+  assert.throws(() => releaseArgs(['dmg']), /Unknown argument/);
+});
+
+// ---- counted update checks (souldew's server first, GitHub as fallback) -------------------
+test('feedUrlsFrom: counting server first with clean parameters, GitHub as fallback', async () => {
+  const { feedUrlsFrom } = await import('../shared/update.mjs');
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const urls = feedUrlsFrom(pkg.updates, { version: '3.2.3', platform: 'win32', arch: 'x64', start: true });
+  const BOT = `https://${['api', 'souldew', 'app'].join('.')}`; // (the address lives in package.json and server/lib/liveruns.mjs only)
+  assert.deepEqual(urls, [
+    `${BOT}/update/latest.json?v=3.2.3&os=win&arch=x64&k=start`,
+    'https://github.com/souldewapp/souldew/releases/latest/download/latest.json',
+  ]);
+  for (const u of urls) assert.ok(isAllowedUrl(u), u);
+  assert.match(feedUrlsFrom(pkg.updates, { version: '3.2.3', platform: 'darwin', arch: 'arm64' })[0], /os=mac&arch=arm64&k=poll$/);
+  // Anything odd goes out as a fixed word – never free text from the computer.
+  const odd = feedUrlsFrom(pkg.updates, { version: '1.0.0&x=<script>', platform: 'aix', arch: 'mips' })[0];
+  assert.match(odd, /\?v=unknown&os=other&arch=unknown&k=poll$/);
+  // Without countFeed: only GitHub (a fork, older package.json).
+  assert.deepEqual(feedUrlsFrom({ repo: 'o/r' }, { version: '1.0.0', platform: 'linux', arch: 'x64' }), ['https://github.com/o/r/releases/latest/download/latest.json']);
+});
+
+test('fetchFirstFeed: the counting server failing in any way falls back to GitHub; NO_KEY stops at once', async () => {
+  const { generateKeyPairSync } = await import('node:crypto');
+  const { signFeed, publicKeyBase64, fetchFirstFeed } = await import('../electron/update-core.mjs');
+  const { privateKey } = generateKeyPairSync('ed25519');
+  const pub = publicKeyBase64(privateKey);
+  const good = JSON.stringify(signFeed(feed({ page: 'https://github.com/o/r/releases/tag/v2.1.0' }), privateKey));
+  const forged = JSON.stringify(signFeed(feed({ version: '9.9.9', page: 'https://github.com/o/r/releases/tag/v9.9.9' }), generateKeyPairSync('ed25519').privateKey));
+  const GH = 'https://github.com/o/r/releases/latest/download/latest.json';
+  const API = `https://${['api', 'souldew', 'app'].join('.')}/update/latest.json?v=1&os=win&arch=x64&k=start`;
+  const answer = (status, body) => ({ url: '', ok: status >= 200 && status < 300, status, headers: new Headers(), text: async () => body });
+  const run = async (apiReply) => {
+    const seen = [];
+    const fetchImpl = async (url) => {
+      seen.push(url);
+      if (url === GH) return answer(200, good);
+      return apiReply();
+    };
+    const f = await fetchFirstFeed([API, GH], { fetchImpl, publicKey: pub, requireSignature: true });
+    return { f, seen };
+  };
+  // The server answers: its feed is used, GitHub isn't asked.
+  let r = await run(() => answer(200, good));
+  assert.equal(r.f.version, '2.1.0');
+  assert.deepEqual(r.seen, [API]);
+  // Down, error status, broken JSON, a feed with a foreign signature: GitHub decides.
+  for (const reply of [() => { throw new TypeError('fetch failed'); }, () => answer(502, 'bad gateway'), () => answer(200, '{'), () => answer(200, forged)]) {
+    r = await run(reply);
+    assert.equal(r.f.version, '2.1.0');
+    assert.deepEqual(r.seen, [API, GH]);
+  }
+  // Both fail: GitHub's error is reported.
+  await assert.rejects(fetchFirstFeed([API, GH], { fetchImpl: async () => answer(404, ''), publicKey: pub, requireSignature: true }), (e) => e.code === 'NOT_FOUND');
+  // No key: nothing is downloaded at all.
+  let calls = 0;
+  await assert.rejects(fetchFirstFeed([API, GH], { fetchImpl: async () => { calls++; return answer(200, good); }, requireSignature: true }), (e) => e.code === 'NO_KEY');
+  assert.equal(calls, 0);
+  await assert.rejects(fetchFirstFeed([], {}), (e) => e.code === 'HTTP');
 });

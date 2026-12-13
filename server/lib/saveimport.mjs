@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, wri
 import { join, dirname, basename } from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { writeFileAtomic, httpError } from './fsutil.mjs';
-import { listZip, readZipEntry } from './zip.mjs';
+import { listZip, readZipEntry, writeZip } from './zip.mjs';
 import { normalizeSave, checkSaveForGame, familySize, familyClock, familyOfGame, ctrImportFiles, saveFileError, SAVE_EXTENSIONS } from '../../shared/savefile.mjs';
 
 /** How many import backups a save keeps (the oldest go – the graveyard's backups in a run folder are never touched). */
@@ -238,6 +238,29 @@ function filesIn(dir, rel = '') {
     else if (d.isFile()) out.push({ path: r, bytes: readFileSync(join(dir, r)) });
   }
   return out;
+}
+
+/**
+ * The game's save folder `archive` (data/00000001) as a download (#66: a player wanted his Ultra Moon save for PKHeX): a
+ * zip holding one Checkpoint-style backup folder – "souldew <date of the last save>/main" (+ any other file the game
+ * keeps there), byte for byte. PKHeX opens `main`; Checkpoint takes the folder in its game's saves folder; souldew's own
+ * import takes the zip back as it is. → { bytes, at (ms of the newest file), files } or null (no save folder / no files).
+ */
+export function ctrSaveExport(archive) {
+  if (!archive || !existsSync(archive)) return null;
+  let files;
+  try {
+    files = filesIn(archive).map((f) => ({ ...f, mtime: statSync(join(archive, ...f.path.split('/'))).mtimeMs }));
+  } catch (e) {
+    throw fsFailure(e, 'read');
+  }
+  if (!files.length) return null;
+  const at = Math.max(...files.map((f) => f.mtime));
+  const d = new Date(at);
+  const pad = (n) => String(n).padStart(2, '0');
+  const folder = `souldew ${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+  const sorted = files.sort((a, b) => (a.path === 'main' ? -1 : b.path === 'main' ? 1 : a.path.localeCompare(b.path)));
+  return { bytes: writeZip(sorted.map((f) => ({ path: `${folder}/${f.path}`, bytes: f.bytes, mtime: f.mtime }))), at: Math.round(at), files: files.length };
 }
 
 /**

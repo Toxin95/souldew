@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { nitroFiles, findSdat, songPack, decodeSwav, parseBank } from '../web/lib/sdat.mjs';
 import { SseqPlayer, SdatSynth } from '../web/lib/sdat-synth.mjs';
-import { TurboMixer } from '../web/lib/turboaudio.mjs';
+import { TurboMixer, LevelMatch } from '../web/lib/turboaudio.mjs';
 
 // ---- building the files -------------------------------------------------------------------------------------
 const bytes = (...parts) => {
@@ -298,4 +298,91 @@ test('turbo mixer: "music" plays the synthesized song in fast-forward, game soun
   const other = run(0.4);
   assert.ok(other.subarray(-B).every((x) => Math.abs(x) < 1e-6), 'unknown song, nothing recorded: quiet, not the game’s skipping sound');
   assert.equal(m.playing().src, 'quiet');
+});
+
+test('LevelMatch: the level that makes a source as loud as the game – K-weighted, sound effects and ducking left out', () => {
+  const lm = new LevelMatch(SR);
+  const B = 128;
+  const src = new Float32Array(B);
+  const game = new Float32Array(B);
+  let ph = 0;
+  for (let b = 0; b < Math.round((12 * SR) / B); b++) {
+    const t = (b * B) / SR;
+    const burst = Math.floor(t / 0.9) % 5 === 2; // a loud sound effect a fifth of the time
+    const duck = Math.floor(t / 1.3) % 7 === 4; // the game holds its music down now and then
+    for (let i = 0; i < B; i++) {
+      ph += (2 * Math.PI * 330) / SR;
+      src[i] = 0.3 * Math.sin(ph) + 0.1 * Math.sin(3.01 * ph);
+      game[i] = src[i] * (duck ? 0.2 : 0.5) + (burst ? 0.4 * Math.sin(ph * 7.3) : 0);
+    }
+    lm.feed('s:m1', game, game, src, src, B);
+  }
+  const g = lm.gain('s:m1');
+  assert.ok(g && Math.abs(20 * Math.log10(g / 0.5)) < 0.5, `factor ${g} (the game plays the music at 0.5)`);
+  assert.equal(lm.gain('s:m2'), null, 'a song never heard: no level of its own');
+  assert.equal(lm.typical('s:'), g, 'the typical level of the songs measured');
+  assert.equal(lm.typical('r:'), null);
+});
+
+test('turbo mixer: the synthesized song is as loud in fast-forward as the game plays it at 1× – per song (#24 "Music on fast forward is louder")', () => {
+  // the game plays song m0 8 dB under the synth’s own level and m1 4 dB over it (HeartGold measured: title +0.2 dB, field
+  // +4.6 dB – one fixed factor was 3.5 LU too loud on the one, 1.4 LU too quiet on the other)
+  const loopSong = (key) => bytes([0xfe], le16(1), [0xe1], le16(60), [0x81, 0], [key, 127, 0x7f], [0x94, 8, 0, 0]);
+  const sdat = findSdat(romWith(sdatFile([loopSong(57), loopSong(64), loopSong(69)])));
+  const B = 128;
+  const ev = [];
+  const m = new TurboMixer(SR, { seconds: 10, onEvent: (e) => ev.push(e) });
+  const oL = new Float32Array(B);
+  const oR = new Float32Array(B);
+  const gL = new Float32Array(B);
+  const gR = new Float32Array(B);
+  const rms = (a) => Math.sqrt(a.reduce((x, v) => x + v * v, 0) / a.length);
+  m.command({ type: 'sdat-ready' });
+  /** At 1×: song `id` comes up, the game plays it × `k` for `sec` seconds (its own copy of the song, in step). */
+  const atNormal = (id, k, sec) => {
+    const pack = songPack(sdat, id);
+    m.command({ type: 'song', key: `m${id}` });
+    m.command({ type: 'sdat', key: `m${id}`, pack });
+    const own = new SseqPlayer(pack, SR);
+    const heard = [];
+    for (let b = 0; b < Math.round((sec * SR) / B); b++) {
+      gL.fill(0);
+      gR.fill(0);
+      own.render(gL, gR, 0, B, k);
+      m.process(gL, gR, oL, oR, B);
+      heard.push(...oL);
+    }
+    return Float32Array.from(heard);
+  };
+  const ff = (sec) => {
+    const out = [];
+    for (let b = 0; b < Math.round((sec * SR) / B); b++) {
+      m.process(null, null, oL, oR, B);
+      out.push(...oL);
+    }
+    return Float32Array.from(out);
+  };
+  const k1 = 10 ** (-8 / 20);
+  const k2 = 10 ** (4 / 20);
+  atNormal(0, k1, 7);
+  const g1 = m.synth.levelOf('m0');
+  assert.ok(Math.abs(20 * Math.log10(g1 / k1)) < 0.5, `m0 measured ${(20 * Math.log10(g1)).toFixed(2)} dB (the game: −8)`);
+  const heard2 = atNormal(1, k2, 7);
+  const g2 = m.synth.levelOf('m1');
+  assert.ok(Math.abs(20 * Math.log10(g2 / k2)) < 0.5, `m1 measured ${(20 * Math.log10(g2)).toFixed(2)} dB (the game: +4)`);
+  assert.ok(ev.some((e) => e.type === 'music-level' && e.src === 'sdat' && e.of === 'm1' && e.measured));
+  // fast-forward on m1: as loud as the game was (its last second at 1×)
+  m.command({ type: 'speed', ratio: 4 });
+  const out = ff(2).subarray(Math.round(0.3 * SR));
+  assert.equal(m.playing().src, 'sdat');
+  const d = 20 * Math.log10(rms(out) / rms(heard2.subarray(-SR)));
+  assert.ok(Math.abs(d) < 1, `fast-forward ${d.toFixed(2)} dB from the game's 1× level`);
+  // a song first heard during fast-forward: the session's typical level (here the median of −8 and +4: one of them)
+  m.command({ type: 'song', key: 'm2' });
+  m.command({ type: 'sdat', key: 'm2', pack: songPack(sdat, 2) });
+  assert.equal(m.synth.levelOf('m2'), m.lm.typical('s:'));
+  // nothing measured yet in a new session: the default
+  const fresh = new TurboMixer(SR);
+  fresh.command({ type: 'sdat-ready' });
+  assert.equal(fresh.synth.levelOf('m0'), 1.45);
 });

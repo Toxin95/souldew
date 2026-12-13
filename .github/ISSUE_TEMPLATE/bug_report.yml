@@ -36,8 +36,7 @@ body:
       options:
         - Built-in (DeSmuME – HeartGold/SoulSilver, Black/White)
         - Built-in (melonDS – other DS games)
-        - Built-in (mGBA – GBA)
-        - Built-in (Gambatte – GB/GBC)
+        - Built-in (mGBA – GBA, GB/GBC)
         - External melonDS
         - External mGBA
         - Not game-related

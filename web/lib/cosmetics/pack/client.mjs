@@ -15,6 +15,7 @@ import { openPack, packError, text } from './format.mjs';
 import { trustedKeys } from './keys.mjs';
 import { state, update, setContent } from '../state.mjs';
 import { cleanLooks } from '../../handheld/looks.mjs';
+import { cleanBaked } from '../frames/engine/baked.mjs';
 
 export const GRACE_MS = 7 * 24 * 3600 * 1000;
 const RECHECK_MS = 6 * 3600 * 1000;
@@ -100,9 +101,29 @@ export function contentFrom(files, { skinsByPath = false } = {}) {
     skinCss,
     files: assets,
     framesModule: contents.frames?.module && files.has(contents.frames.module) ? text(files.get(contents.frames.module)) : null,
+    framesBaked: bakedFrames(contents.frames?.baked, json),
     frameIds: contents.frames?.ids || [],
     handheld: handheldFrom(contents.handheld, files, json),
   };
+}
+
+/**
+ * The pack's frames baked into plain data (contents.frames.baked: ['frames/<id>.json', …], made by frames/bake.mjs at
+ * pack-build time): JSON only, checked by cleanBaked – a recipe that isn't plain, well-formed data is dropped.
+ */
+function bakedFrames(paths, json) {
+  if (!Array.isArray(paths)) return [];
+  const list = [];
+  for (const p of paths) {
+    if (typeof p !== 'string' || !/^frames\/[a-z0-9][a-z0-9-]{0,47}\.json$/.test(p)) continue;
+    try {
+      const r = json(p);
+      if (r) list.push(r);
+    } catch {
+      // a file that isn't JSON: that frame is left out
+    }
+  }
+  return cleanBaked(list);
 }
 
 /**

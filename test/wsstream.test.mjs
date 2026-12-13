@@ -9,8 +9,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { readFileSync } from 'node:fs';
-import { acceptStream, acceptKey, frameHeader, frameReader, WINDOW } from '../server/lib/wsstream.mjs';
-import { socketReader, openHostStream, ACK_BYTES } from '../web/lib/hoststream.mjs';
+import { acceptStream, acceptKey, frameHeader, frameReader, WINDOW, PullStream } from '../server/lib/wsstream.mjs';
+import { socketReader, openHostStream, pullReader, ACK_BYTES } from '../web/lib/hoststream.mjs';
 
 const TMP = mkdtempSync(join(tmpdir(), 'sls-wsstream-'));
 process.env.SLS_DATA_DIR = join(TMP, 'data');
@@ -162,9 +162,180 @@ test('app server: the stream upgrade only for the app\'s own pages and a running
   // both players read their host through it
   for (const f of ['ctrplayer', 'nativeplayer']) {
     const src = readFileSync(new URL(`../web/lib/${f}.mjs`, import.meta.url), 'utf8');
-    assert.match(src, /const reader = await openHostStream\(`\/api\/(ctr|native)\/stream\?id=\$\{st\.id\}`\);/, f);
+    assert.match(src, /reader = await openHostStream\(`\/api\/(ctr|native)\/stream\?id=\$\{st\.id\}`(, [^)]*)?\);/, f);
     assert.doesNotMatch(src, /fetch\(`\/api\/(ctr|native)\/stream/, `${f}: no endless HTTP response any more`);
   }
   const ctr = readFileSync(new URL('../server/lib/ctr.mjs', import.meta.url), 'utf8');
   assert.match(ctr, /attachStream\(id, res\) \{\s*const s = this\.get\(id\);/);
+});
+
+// ---- ticket #77: a 3DS picture that never arrived on one Windows PC (security software), a stream that ended after
+// 1.5 s while the game ran on – how a stream ended is kept, a page can open it again, and there is a fallback ----------
+
+test('wsstream: how a stream ended is kept for "Save diagnostics" – the page\'s close code and reason, or the server\'s end', async () => {
+  let stream = null;
+  const { server, url } = await wsServer((s) => { stream = s; });
+  try {
+    const ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    await new Promise((r, j) => { ws.onopen = r; ws.onerror = j; });
+    assert.ok(await until(() => stream));
+    stream.write(Buffer.alloc(100));
+    let info = null;
+    stream.on('close', (i) => { info = i; });
+    ws.close(4001, 'test close');
+    assert.ok(await until(() => info));
+    assert.equal(info.kind, 'ws');
+    assert.equal(info.by, 'page');
+    assert.equal(info.code, 4001);
+    assert.equal(info.reason, 'test close');
+    assert.equal(info.sent, 100);
+    // the server ends one: said so, normal close
+    const ws2 = new WebSocket(url);
+    ws2.binaryType = 'arraybuffer';
+    const reader = await new Promise((r, j) => { ws2.onopen = () => r(socketReader(ws2)); ws2.onerror = j; });
+    assert.ok(await until(() => stream && stream !== null && !stream.ended));
+    let info2 = null;
+    stream.on('close', (i) => { info2 = i; });
+    stream.end();
+    assert.equal((await reader.read()).done, true);
+    assert.deepEqual(reader.closeInfo(), { code: 1000, reason: '', clean: true }, 'the page sees the code too');
+    assert.ok(await until(() => info2));
+    assert.equal(info2.by, 'server');
+    assert.equal(info2.code, 1000);
+    // the socket cut without a close frame (the page vanished, or something in between cut it)
+    const ws3 = new WebSocket(url);
+    await new Promise((r, j) => { ws3.onopen = r; ws3.onerror = j; });
+    assert.ok(await until(() => !stream.ended));
+    let info3 = null;
+    stream.on('close', (i) => { info3 = i; });
+    stream.socket.destroy();
+    assert.ok(await until(() => info3));
+    assert.equal(info3.by, 'network');
+  } finally {
+    server.close();
+  }
+});
+
+/** A response for PullStream.serve: what it was answered with. */
+function fakeRes() {
+  const res = new (class extends (globalThis.EventTarget) {})();
+  const listeners = {};
+  return Object.assign(res, {
+    status: 0, headers: null, body: null, destroyed: false,
+    on: (ev, fn) => { (listeners[ev] ||= []).push(fn); return res; },
+    emitClose: () => { res.destroyed = true; (listeners.close || []).forEach((f) => f()); },
+    writeHead(status, headers) { res.status = status; res.headers = headers; },
+    end(b) { res.body = Buffer.from(b || []); },
+  });
+}
+
+test('pull fallback (server): what the host wrote comes back in complete responses; a slow page holds it back; an idle one has gone', async () => {
+  const p = new PullStream('tok123', { window: 1000, waitMs: 40, idleMs: 120, maxBytes: 1500 });
+  // nothing yet: the request waits, then comes back empty
+  const r0 = fakeRes();
+  p.serve(r0);
+  assert.equal(r0.body, null);
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(r0.status, 200);
+  assert.equal(r0.body.length, 0);
+  // a waiting request is answered as soon as the host writes
+  const r1 = fakeRes();
+  p.serve(r1);
+  assert.equal(p.write(Buffer.alloc(300, 1)), true);
+  assert.deepEqual([...r1.body.subarray(0, 2)], [1, 1]);
+  // more than the window waits: write says so; a pull takes it (at most maxBytes, never half a message) → drain
+  assert.equal(p.write(Buffer.alloc(800, 2)), true);
+  assert.equal(p.write(Buffer.alloc(800, 3)), false);
+  let drained = false;
+  p.once('drain', () => { drained = true; });
+  const r2 = fakeRes();
+  p.serve(r2);
+  assert.equal(r2.body.length, 800, 'one whole message – the next would pass maxBytes');
+  assert.equal(drained, true);
+  const r3 = fakeRes();
+  p.serve(r3);
+  assert.equal(r3.body[0], 3);
+  // a request the page gave up on keeps nothing back
+  const r4 = fakeRes();
+  p.serve(r4);
+  r4.emitClose();
+  p.write(Buffer.alloc(10, 4));
+  const r5 = fakeRes();
+  p.serve(r5);
+  assert.equal(r5.body[0], 4);
+  // the end: what is left, then the end mark
+  p.write(Buffer.alloc(5, 5));
+  p.end();
+  let info = null;
+  p.on('close', (i) => { info = i; });
+  const r6 = fakeRes();
+  p.serve(r6);
+  assert.equal(r6.body[0], 5);
+  assert.equal(r6.headers['X-Stream-End'], '1');
+  assert.equal(info.kind, 'pull');
+  assert.equal(info.by, 'server');
+  // a page that stops asking: closed after idleMs
+  const q = new PullStream('tok456', { idleMs: 50 });
+  let gone = null;
+  q.on('close', (i) => { gone = i; });
+  assert.ok(await until(() => gone, 1000));
+  assert.equal(gone.by, 'page');
+  assert.equal(q.write(Buffer.alloc(1)), false, 'nothing after the end');
+});
+
+test('pull fallback (page): pieces in order, a failed request tried again, the end mark and a missing session end it', async () => {
+  const answers = [
+    { ok: false, status: 503 }, // (blocked once: tried again)
+    { ok: true, status: 200, body: [1, 2] },
+    { ok: true, status: 200, body: [] }, // (nothing yet: asks again)
+    { ok: true, status: 200, body: [3], end: true },
+  ];
+  const urls = [];
+  const fetchFn = async (url, o) => {
+    urls.push([url, o?.headers?.['x-soullink']]);
+    const a = answers.shift();
+    return { ok: a.ok, status: a.status, headers: { get: (k) => (k === 'x-stream-end' && a.end ? '1' : null) }, arrayBuffer: async () => new Uint8Array(a.body || []).buffer };
+  };
+  const r = await openHostStream('/api/ctr/stream?id=abc', { transport: 'pull', fetchFn });
+  assert.equal(r.kind, 'pull');
+  assert.deepEqual([...(await r.read()).value], [1, 2]);
+  assert.deepEqual([...(await r.read()).value], [3]);
+  assert.equal((await r.read()).done, true);
+  assert.match(urls[0][0], /^\/api\/ctr\/pull\?id=abc&pull=[0-9a-f]{24}$/);
+  assert.ok(urls.every(([u, h]) => u === urls[0][0] && h === '1'), 'one stream token, the app header');
+  // the session is gone: 404 ends it at once
+  const gone = pullReader('/api/ctr/pull?id=x', { fetchFn: async () => ({ ok: false, status: 404 }) });
+  assert.equal((await gone.read()).done, true);
+});
+
+test('3DS sessions: a new stream replaces the old one, each end is kept; the pull fallback reads the same host messages', async () => {
+  const { CtrSessions } = await import('../server/lib/ctr.mjs');
+  const { EventEmitter } = await import('node:events');
+  const child = Object.assign(new EventEmitter(), { stdout: Object.assign(new EventEmitter(), { pause() {}, resume() {} }), stderr: new EventEmitter(), stdin: { write() {}, end() {}, on() {} }, kill() {} });
+  const c = new CtrSessions({ spawn: () => child });
+  const id = c.launch('/x/ctrhost', ['--rom', 'game.3ds'], '/x/save');
+  // the page's first stream: a WebSocket-like sink that ends after a moment (security software cut it)
+  const ws = Object.assign(new EventEmitter(), { destroyed: false, writableEnded: false, info: () => ({ kind: 'ws', ms: 1500, sent: 10, handled: 10, by: 'network', code: null, reason: null, error: 'ECONNRESET' }), write: () => true, end() { this.writableEnded = true; } });
+  c.attachStream(id, ws);
+  ws.emit('close', ws.info());
+  const st = c.status();
+  assert.equal(st.streams.opened, 1);
+  assert.equal(st.streams.attached, null);
+  assert.equal(st.streams.ended[0].by, 'network');
+  assert.equal(st.streams.ended[0].error, 'ECONNRESET');
+  assert.equal(st.streams.ended[0].running, true, 'the game still ran');
+  // the page opens it again – here the pull fallback: what the host writes comes back in a response
+  const res = fakeRes();
+  c.pull(id, 'pagetoken1', res);
+  assert.equal(c.status().streams.attached, 'pull');
+  const msg = Buffer.concat([Buffer.from([7, 0, 0, 0, 2, 0, 0, 0]), Buffer.from('{}')]);
+  child.stdout.emit('data', msg);
+  assert.ok(res.body?.equals(msg), 'the host message, whole');
+  const res2 = fakeRes();
+  c.pull(id, 'pagetoken1', res2); // (the same token: the same stream)
+  assert.equal(c.status().streams.opened, 2);
+  assert.throws(() => c.pull(id, 'x y', fakeRes()), { code: 'badRequest' });
+  assert.throws(() => c.pull('nope', 'pagetoken1', fakeRes()), { code: 'noCtrSession' });
+  c.stop();
 });

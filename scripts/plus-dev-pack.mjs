@@ -4,7 +4,10 @@
 //   node scripts/plus-dev-pack.mjs --design <design/plus> --source <dir> [--preview-source <dir>] [--previews-source <dir>]
 //        the pack SOURCE folders, unsigned: the input of the owner's pack tool (souldew-accounts tools/pack-build.mjs),
 //        which signs them offline with the production key – the app never sees that key.
-//          <source>          contents.json, banners.json, frames.mjs, skins/*.css, fonts/*.woff2, assets/*
+//          <source>          contents.json, banners.json, frames.mjs, frames/<id>.json, skins/*.css, fonts/*.woff2, assets/*
+//                            (frames/<id>.json: every frame recipe BAKED into plain data – web/lib/cosmetics/frames/bake.mjs:
+//                            its code layers evaluated here for every avatar size at --frame-dprs, default 2,3 – what a
+//                            client that runs no pack code, the iPhone app, draws the premium frames from)
 //          <preview-source>  the live theme preview pack (--kind preview): the skin stylesheets – nothing else (the
 //                            colour skins need no fonts or art; the builder would still carry fonts/*.woff2 and art as
 //                            PNG ≤ 512 px if a skin referenced them, within the service's limits)
@@ -40,6 +43,7 @@ import { STICKERS as HH_STICKERS, WRAPS as HH_WRAPS } from '../shared/handheld.m
 import { atlasFiles, encodePng } from './handheld/png.mjs';
 import { cleanLooks } from '../web/lib/handheld/looks.mjs';
 import { productShot } from './handheld/preview-shot.mjs';
+import { bakeRecipes, sizeClasses } from '../web/lib/cosmetics/frames/bake.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -184,6 +188,33 @@ const framesModule = bundle(FRAME_FILES.map((f) => join(DESIGN, 'frames', 'recip
   .replace(/pairsWith:\s*\[([^\]]*)\]/g, (m, list) => `pairsWith: [${list.split(',').map((x) => x.trim()).filter((x) => x && !DROPPED_SKINS.has(x.replace(/^['"]|['"]$/g, ''))).join(', ')}]`);
 if ([...DROPPED_SKINS].some((id) => new RegExp(`pairsWith:[^\\]]*'${id}'`).test(framesModule))) throw new Error('frames.mjs still pairs a dropped skin');
 
+// ------------------------------------------------------------------ the frames baked into plain data
+// The module above, imported here exactly as the app's worker runs it (its '@cosmetics/…' imports pointed at this
+// checkout's engine), and every recipe baked (frames/bake.mjs): the pixels of its code layers for every avatar size the
+// runtime asks for at these device ratios. One JSON file per frame.
+const FRAME_DPRS = String(opt('frame-dprs', '2,3')).split(',').map(Number);
+if (!FRAME_DPRS.length || FRAME_DPRS.some((d) => !(d > 0 && d <= 4))) throw new Error('--frame-dprs: device ratios like 2,3');
+async function bakeFrames() {
+  const dir = mkdtempSync(join(tmpdir(), 'souldew-bake-'));
+  const file = join(dir, 'frames.mjs');
+  writeFileSync(file, framesModule.replaceAll("'@cosmetics/", `'${pathToFileURL(join(ROOT, 'web', 'lib', 'cosmetics')).href}/`));
+  try {
+    const { RECIPES } = await import(pathToFileURL(file).href);
+    const t0 = Date.now();
+    const out = bakeRecipes(RECIPES, { sizes: sizeClasses(FRAME_DPRS) });
+    const ids = out.recipes.map((r) => r.id).sort().join(',');
+    if (ids !== plusFrames.map((f) => f.id).sort().join(',')) throw new Error('the baked frames are not the pack\'s frames');
+    const files = out.recipes.map((r) => ({ path: `frames/${r.id}.json`, bytes: enc.encode(JSON.stringify(r)) }));
+    const bytes = files.reduce((n, f) => n + f.bytes.length, 0);
+    console.log(`frames baked: ${files.length} recipes, ${Object.keys(out.stats).length} with code, ${out.sizes.length} sizes (${FRAME_DPRS.join('×, ')}×), ${Math.round(bytes / 1024)} KB, ${Date.now() - t0} ms`);
+    return files;
+  } finally {
+    rmSync(file, { force: true });
+    rmdirSync(dir);
+  }
+}
+const BAKED_FRAMES = SOURCE || OUT ? await bakeFrames() : null;
+
 // ------------------------------------------------------------------ skins: CSS with its fonts and art as pack files
 function skinFiles() {
   const out = [];
@@ -249,13 +280,14 @@ function packFiles() {
   for (const b of plusBanners) assertData(b, b.id);
   const contents = {
     skins: SKINS.filter((k) => k.kind !== 'classic').map((s) => ({ id: s.id, css: `skins/${s.id}.css` })),
-    banners: 'banners.json', frames: { module: 'frames.mjs', ids: plusFrames.map((f) => f.id) },
+    banners: 'banners.json', frames: { module: 'frames.mjs', ids: plusFrames.map((f) => f.id), baked: BAKED_FRAMES.map((f) => f.path) },
     ...(HH ? { handheld: { wraps: 'handheld/wraps.json', stickers: 'handheld/stickers.json', art: 'handheld/stickers.png', cut: 'handheld/stickers-cut.png', ...(HH.looks ? { looks: 'handheld/looks.json' } : {}) } } : {}),
   };
   const files = [
     { path: 'contents.json', bytes: enc.encode(JSON.stringify(contents)) },
     { path: 'banners.json', bytes: enc.encode(JSON.stringify(plusBanners)) },
     { path: 'frames.mjs', bytes: enc.encode(framesModule) },
+    ...BAKED_FRAMES,
     ...skinFiles(),
     ...(HH ? [
       { path: 'handheld/wraps.json', bytes: enc.encode(JSON.stringify(HH.wraps)) },

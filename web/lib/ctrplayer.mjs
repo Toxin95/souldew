@@ -10,7 +10,7 @@ import { openHostStream } from '/lib/hoststream.mjs';
 import { findEntry, regionsFor } from '/shared/live/parse.mjs';
 import { cheatRegions } from '/shared/live/cheats.mjs';
 import { CTR_LAYOUTS, ctrLayout, ctrTouchAt, blackPicture } from '/shared/ctrlayout.mjs';
-import { CTR_BIT, ctrInput } from '/shared/ctrinput.mjs';
+import { CTR_BIT, ctrInput, dpadTilts, slowTilt } from '/shared/ctrinput.mjs';
 import { RomMusic } from '/lib/rommusic.mjs';
 import { sharpScale } from '/lib/pixelscale.mjs';
 
@@ -192,20 +192,48 @@ function drawFrame() {
   streamFrame();
 }
 
-// The partners' video (captureStream) at the picture's own size, as before the sharp scaling: the bigger drawing buffer
-// would only cost upload and encoder time. Drawn only while someone watches.
-let streamCanvas = null;
-function streamFrame() {
-  if (!streamCanvas) return;
-  const w = pic.w || canvas.width;
-  const h = pic.h || canvas.height;
-  if (streamCanvas.width !== w || streamCanvas.height !== h) {
-    streamCanvas.width = w;
-    streamCanvas.height = h;
+// The partners' video (captureStream): drawn only while someone watches, at most at the stream's own frame rate (30 a
+// second – lib/sync.mjs VIDEO – not one copy per game frame, 60), at the picture's own size or a whole
+// factor below it (a 2×/3× renderer's picture is scaled back to about the 3DS's own 400 px: the encoder scales it there
+// anyway, and every copy of a bigger picture costs this page's thread – which holds the host back, server/lib/ctr.mjs).
+// When the partners stop watching, lib/sync.mjs stops the track: then the canvas goes too (T93: until 3.1 it was drawn
+// every frame for the rest of the session once anybody had watched).
+const STREAM_W = 384; // the video's width (lib/sync.mjs _limitBitrate) – the canvas stays at least this wide
+let streamCap = null; // { canvas, stream, fps, last, manual }
+function streamFrame(force = false) {
+  const c = streamCap;
+  if (!c) return;
+  const tracks = c.stream.getVideoTracks();
+  if (!tracks.length || tracks.every((tr) => tr.readyState === 'ended')) {
+    releaseStream();
+    return;
   }
-  const x = streamCanvas.getContext('2d');
-  x.imageSmoothingEnabled = false; // a whole factor down: the game's pixels exactly
+  if (!tracks.some((tr) => tr.enabled) && !force) return; // (nobody sees it right now – the track is switched off)
+  const now = performance.now();
+  if (!force && now - c.last < 1000 / c.fps - 4) return;
+  c.last = now;
+  const w0 = pic.w || canvas.width;
+  const h0 = pic.h || canvas.height;
+  const fit = Math.min(w0, (h0 * 4) / 3);
+  const k = Math.max(1, Math.floor(fit / STREAM_W));
+  const w = Math.round(w0 / k);
+  const h = Math.round(h0 / k);
+  if (c.canvas.width !== w || c.canvas.height !== h) {
+    c.canvas.width = w;
+    c.canvas.height = h;
+  }
+  const x = c.canvas.getContext('2d', { alpha: false });
+  x.imageSmoothingEnabled = k > 1 || smooth; // (a whole factor down from the core's own size: its pixels exactly)
   x.drawImage(canvas, 0, 0, w, h);
+  if (c.manual) for (const tr of tracks) tr.requestFrame?.();
+  st.streamFrames = (st.streamFrames || 0) + 1;
+}
+function releaseStream() {
+  const c = streamCap;
+  streamCap = null;
+  if (!c) return;
+  for (const tr of c.stream.getTracks()) tr.stop();
+  c.canvas.width = c.canvas.height = 0; // (its pixels freed now, not whenever the collector comes)
 }
 function onVideo(p) {
   const v = new DataView(p.buffer, p.byteOffset, 8);
@@ -481,6 +509,12 @@ async function watchFor(titleId) {
   try {
     addresses ||= await fetch('/shared/data/addresses.json').then((r) => r.json());
     const entry = titleId ? findEntry(addresses, { platform: '3ds', titleId }) : null;
+    // which game runs: X / Y and Omega Ruby / Alpha Sapphire walk with the D-pad – the direction keys move only that
+    if (titleId && (entry?.gen ?? null) !== (st.gen ?? null)) {
+      st.gen = entry?.gen ?? null;
+      dpadNow();
+      sendInput();
+    }
     const regions = [...(entry ? [...regionsFor(entry), ...cheatRegions(entry)] : []), ...extraRegions].slice(0, 16);
     const sig = regions.map((r) => `${r.addr}:${r.len}`).join();
     if (sig === st.watching) return regions;
@@ -625,15 +659,130 @@ function onEvent(p) {
 function showError(text, code = null) {
   const w = document.getElementById('wait');
   if (w) w.textContent = text;
-  // (detail: the host's last log lines – the graphics card, the driver – for "Save diagnostics")
-  post({ type: 'emu-error', message: text, code, detail: st.log.slice(-12).join('\n') });
+  // (detail: the host's last log lines – the graphics card, the driver – for "Save diagnostics"; renderer: the one it
+  // ran with – 'software' when Vulkan didn't work on this graphics card, the play view then says so)
+  post({ type: 'emu-error', message: text, code, detail: st.log.slice(-12).join('\n'), renderer: st.renderer || null });
 }
 
 // ---- the stream from the host ------------------------------------------------------------------------------------
+// Ticket #77 (one Windows PC, security software): the picture never arrived – a black screen with "…" – and before that
+// the stream ended after 1.5 s while the game ran on, so the page said "stopped". Now: a stream that ends while the host
+// runs is opened again (the server keeps the game a few seconds for that); a stream that delivers no picture for
+// NO_PICTURE_MS – or keeps breaking – goes over the pull fallback (short complete responses, lib/hoststream.mjs); if no
+// picture comes that way either, the player is told what can cause it (tellNoPicture). Every open and end goes to "Save
+// diagnostics" (emu-stream), with the WebSocket's close code and reason; the server keeps its side (status().streams).
+const STREAM = { noPictureMs: 15000, reopenMax: 4, reopenWindowMs: 60000, reopenDelayMs: 250 };
+const stream = { reader: null, kind: null, transport: null, opens: 0, reopens: [], openedAt: 0, framesAtOpen: 0, switching: false, warned: false };
+const streamDiag = (event, more = {}) => {
+  const e = { event, kind: stream.kind, n: stream.opens, frames: st.frames, ...more };
+  st.log.push(`stream ${event} ${JSON.stringify(more)}`);
+  if (st.log.length > 200) st.log.splice(0, st.log.length - 200);
+  post({ type: 'emu-stream', ...e });
+};
+
+/** Is this session's host still running (the server's word)? */
+async function hostRunning() {
+  try {
+    const s = await fetch('/api/ctr/status').then((r) => r.json());
+    return s?.session?.id === st.id ? s.session : null;
+  } catch {
+    return null;
+  }
+}
+
+/** No picture for a while on the current stream: the pull fallback, then a word to the player. */
+function watchPicture() {
+  if (st.ended || st.error || stream.switching || !stream.reader) return;
+  const now = Date.now();
+  // (paused: the host draws nothing – the wait starts again once it runs; a picture on this stream: all well)
+  if (st.paused) stream.since = now;
+  if (st.frames > stream.framesAtOpen) {
+    stream.framesAtOpen = st.frames;
+    stream.since = now;
+  }
+  if (now - stream.since < STREAM.noPictureMs) return;
+  if (stream.transport !== 'pull') {
+    streamDiag('noPicture', { ms: now - stream.since, next: 'pull' });
+    stream.switching = true;
+    stream.transport = 'pull';
+    stream.since = now; // (the fallback gets its own NO_PICTURE_MS)
+    stream.reader.cancel(); // (pump() opens the fallback)
+    return;
+  }
+  tellNoPicture();
+}
+
+/**
+ * Nothing arrives over either way: what usually causes it, over the game and in a toast (once) – the game file first
+ * (not decrypted, a .cia), then the renderer and the graphics driver, security software (ticket #77) last.
+ */
+function tellNoPicture() {
+  if (stream.warned) return;
+  stream.warned = true;
+  streamDiag('noPicture', { ms: Date.now() - stream.since, next: 'told' });
+  const text = t('ctr.noPicture', 'No picture is reaching souldew from the 3DS game. First check the game file: the built-in player needs a decrypted .3ds, .cci or .cxi (a .cia plays only in Azahar). If it’s fine, try another renderer in Settings › About › 3DS renderer (Software or Vulkan) and update your graphics driver. Security software with “HTTPS scanning” can also block souldew – add an exception for souldew there.');
+  const w = document.getElementById('wait');
+  if (w) w.textContent = text;
+  post({ type: 'emu-nopicture', message: text, kind: stream.kind, opens: stream.opens });
+}
+setInterval(watchPicture, 1000);
+
 async function pump() {
-  // a WebSocket (an endless HTTP response filled antivirus caches on Windows – #38, lib/hoststream.mjs)
-  const reader = await openHostStream(`/api/ctr/stream?id=${st.id}`);
-  st.streamKind = reader.kind;
+  for (;;) {
+    let reader;
+    try {
+      // a WebSocket (an endless HTTP response filled antivirus caches on Windows – #38, lib/hoststream.mjs)
+      reader = await openHostStream(`/api/ctr/stream?id=${st.id}`, stream.transport ? { transport: stream.transport } : {});
+    } catch (e) {
+      if (!stream.opens) throw e; // (the first open: "can't run", as before)
+      streamDiag('openFailed', { why: String(e?.message || e).slice(0, 120) });
+      break;
+    }
+    // (the wait for a picture runs on across reopens – a stream that breaks every few seconds never shows one either)
+    Object.assign(stream, { reader, kind: reader.kind, openedAt: Date.now(), since: stream.opens ? stream.since : Date.now(), framesAtOpen: st.frames, switching: false });
+    stream.opens++;
+    st.streamKind = reader.kind;
+    streamDiag('open');
+    await readStream(reader);
+    const why = reader.closeInfo?.() || null;
+    if (st.error || st.closing) break;
+    if (stream.switching) continue; // (no picture on that one: the fallback opens now)
+    // the stream ended: is the game still running? Then it goes on – the server keeps the game a few seconds for a page
+    // that reconnects – unless it keeps breaking: then the fallback, and after that it is over
+    const host = await hostRunning();
+    streamDiag('ended', { why, ms: Date.now() - stream.openedAt, running: !!host?.running });
+    if (!host?.running) break;
+    const now = Date.now();
+    stream.reopens = stream.reopens.filter((at) => now - at < STREAM.reopenWindowMs);
+    let wait = STREAM.reopenDelayMs;
+    if (stream.reopens.length >= STREAM.reopenMax) { // it keeps breaking: the fallback – and that one is tried on, slower
+      if (stream.transport !== 'pull') {
+        stream.transport = 'pull';
+        stream.reopens = [];
+      } else wait = 2000;
+    }
+    stream.reopens.push(now);
+    await new Promise((r) => setTimeout(r, wait));
+  }
+  stream.reader = null;
+  // the host is gone: nothing answers what's still waiting (a quick save / load would hang the play view)
+  st.ended = true;
+  waiters.state.splice(0).forEach((f) => f(null));
+  [...audio.quiet.values()].forEach((f) => f(false));
+  waiters.loaded.splice(0).forEach((f) => f(false));
+  [...waiters.written.values()].forEach((f) => f(false));
+  if (st.error) return;
+  // how the host ended (a crash in the graphics driver shows only as an exit code): asked before the page closes it
+  const host = await hostRunning();
+  const why = host?.exitText || '';
+  // not one picture ever came, and the host didn't fail by itself: the connection never delivered (the server ends a
+  // game no page reads) – what helps then, not "stopped"
+  if (!why && !st.frames && stream.opens) return tellNoPicture();
+  showError(why ? t('ctr.stoppedWhy', 'The 3DS game stopped ({why}).', { why }) : t('ctr.stopped', 'The 3DS game stopped. Close the game and start it again.'));
+}
+
+/** One stream to its end: the host's messages, in order (a new stream starts at a message boundary). */
+async function readStream(reader) {
   let buf = new Uint8Array(0);
   // the chunks of a message that isn't complete yet: joined once it is (a picture is 768 KB – up to 7 MB at 3× – in
   // many chunks; copying everything so far on each chunk cost more than the picture itself)
@@ -663,7 +812,7 @@ async function pump() {
       const len = v.getUint32(4, true);
       if (buf.length - o - 8 < len) break;
       const p = buf.subarray(o + 8, o + 8 + len);
-      if (type === MSG.VIDEO) onVideo(p.slice());
+      if (type === MSG.VIDEO) onVideo(p); // (buf is never written again: the picture needs no copy of its own)
       else if (type === MSG.AUDIO) onAudio(p);
       else if (type === MSG.FFSOUND) onFfSound(p);
       else if (type === MSG.SFX) onSfx(p);
@@ -684,31 +833,17 @@ async function pump() {
     buf = buf.subarray(o);
     need = buf.length >= 8 ? 8 + new DataView(buf.buffer, buf.byteOffset, 8).getUint32(4, true) : 8;
   }
-  // the host is gone: nothing answers what's still waiting (a quick save / load would hang the play view)
-  st.ended = true;
-  waiters.state.splice(0).forEach((f) => f(null));
-  [...audio.quiet.values()].forEach((f) => f(false));
-  waiters.loaded.splice(0).forEach((f) => f(false));
-  [...waiters.written.values()].forEach((f) => f(false));
-  if (st.error) return;
-  // how the host ended (a crash in the graphics driver shows only as an exit code): asked before the page closes it
-  let why = '';
-  try {
-    const s = await fetch('/api/ctr/status').then((r) => r.json());
-    if (s?.session?.id === st.id) why = s.session.exitText || '';
-  } catch {
-    // the server is gone too
-  }
-  showError(why ? t('ctr.stoppedWhy', 'The 3DS game stopped ({why}).', { why }) : t('ctr.stopped', 'The 3DS game stopped. Close the game and start it again.'));
 }
 
 // ---- input ------------------------------------------------------------------------------------------------------------
 // the joypad bits and the Circle Pad (shared/ctrinput.mjs): keyboard and controller together, the half tilt
 const BIT = CTR_BIT;
-const inp = { keys: 0, pad: 0, lx: 0, ly: 0, rx: 0, ry: 0, px: 0, py: 0, touch: false, stickX: 0, stickY: 0, slowKey: false, slowPad: false, slowTest: false };
+// (stick: the keyboard's Circle Pad keys as direction bits; dpad: do the D-pad keys tilt the Circle Pad too – per game,
+// shared/ctrinput.mjs dpadTilts, ticket #69)
+const inp = { keys: 0, pad: 0, stick: 0, dpad: true, lx: 0, ly: 0, rx: 0, ry: 0, px: 0, py: 0, touch: false, stickX: 0, stickY: 0, slowKey: false, slowPad: false, slowTest: false };
 let sentInput = '';
 function sendInput() {
-  const { buttons, lx, ly } = ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest });
+  const { buttons, lx, ly } = ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest, tilt: slowTilt(st.gen ?? null) });
   const sig = [buttons, lx, ly, inp.rx, inp.ry, inp.px, inp.py, inp.touch].join();
   if (sig === sentInput) return;
   sentInput = sig;
@@ -721,7 +856,9 @@ function sendInput() {
 }
 
 let keyMap = {}; // keyCode → button
+let stickMap = {}; // keyCode → direction: Settings › Controls "Circle Pad" – keys of its own (none by default)
 let halfTiltKey = null; // Settings › Controls "Circle Pad: half tilt" – held: the Circle Pad goes only part of the way
+const dpadNow = () => (inp.dpad = dpadTilts({ gen: st.gen ?? null, stickKeys: Object.keys(stickMap).length > 0 }));
 let hotkeys = controls.resolveHotkeys(null); // the shortcuts' keys (Settings › Controls) – handled by the play view
 function forwardKey(e, down) {
   post({ type: 'emu-key', key: e.key, code: e.code, keyCode: e.keyCode, shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, meta: e.metaKey, down, repeat: e.repeat, blur: e.blur || undefined });
@@ -736,6 +873,12 @@ addEventListener('keydown', (e) => {
     inp.slowKey = true;
     return sendInput();
   }
+  const d = stickMap[e.keyCode];
+  if (d !== undefined) {
+    e.preventDefault();
+    inp.stick |= 1 << BIT[d];
+    return sendInput();
+  }
   const b = keyMap[e.keyCode];
   if (b === undefined) return;
   e.preventDefault();
@@ -748,6 +891,11 @@ addEventListener('keyup', (e) => {
     inp.slowKey = false;
     return sendInput();
   }
+  const d = stickMap[e.keyCode];
+  if (d !== undefined) {
+    inp.stick &= ~(1 << BIT[d]);
+    return sendInput();
+  }
   const b = keyMap[e.keyCode];
   if (b === undefined) return;
   inp.keys &= ~(1 << BIT[b]);
@@ -756,6 +904,7 @@ addEventListener('keyup', (e) => {
 addEventListener('blur', () => {
   forwardKey({ key: 'Tab', code: 'Tab', blur: true }, false); // ends a held fast-forward
   inp.keys = 0;
+  inp.stick = 0;
   inp.pad = 0;
   inp.slowKey = false;
   inp.touch = false;
@@ -804,7 +953,10 @@ function applyControls(config) {
   if (sig === controlsSig) return; // (the play view hands them over once the game runs – mostly what was read at start)
   controlsSig = sig;
   keyMap = controls.keyButtons(config?.controls);
-  halfTiltKey = controls.resolve(config?.controls).sneak;
+  const resolved = controls.resolve(config?.controls);
+  halfTiltKey = resolved.sneak;
+  stickMap = Object.fromEntries(controls.STICK_BUTTONS.filter((b) => resolved[b.id]).map((b) => [resolved[b.id].keyCode, b.stick]));
+  dpadNow();
   hotkeys = controls.resolveHotkeys(config?.controls);
   padCfg = config?.pads || null;
   padButtons = controls.padMap(padCfg);
@@ -812,6 +964,7 @@ function applyControls(config) {
   post({ type: 'emu-pad', action: 'ffHold', down: false }); // (a fast-forward button held under the old buttons)
   // what was held under the old buttons is let go (the next poll presses what is still down)
   inp.keys = 0;
+  inp.stick = 0;
   inp.pad = 0;
   inp.slowKey = false;
   inp.slowPad = false;
@@ -858,7 +1011,9 @@ async function snapshot({ maxW = 192, type = 'image/jpeg', quality = 0.5 } = {})
   // at the arranged picture's own size at most (the canvas holds it blown up by a whole number)
   const w0 = pic.w || canvas.width;
   const h0 = pic.h || canvas.height;
-  const k = Math.min(1, maxW / w0);
+  // maxW is the width of a 4:3 picture; a wider one (the DS / 3DS screens side by side) may be as tall as that one
+  // – a width cap alone made a side-by-side DS 192×72 for the partners, mush when blown up
+  const k = Math.min(1, maxW / Math.min(w0, (h0 * 4) / 3));
   const c = document.createElement('canvas');
   c.width = Math.round(w0 * k);
   c.height = Math.round(h0 * k);
@@ -973,9 +1128,19 @@ window.__emu = {
   captureStream(fps = 15) {
     try {
       if (!st.ready || !canvas.captureStream) return null;
-      streamCanvas ||= document.createElement('canvas');
-      streamFrame();
-      return streamCanvas.captureStream(fps);
+      releaseStream(); // (one video at a time: lib/sync.mjs asks again only after its track ended)
+      const c = { canvas: document.createElement('canvas'), stream: null, fps: Math.max(1, Math.min(30, fps)), last: 0, manual: false };
+      // frames only when this page draws one (requestFrame) – where that isn't there, the canvas' own rate
+      const s0 = c.canvas.captureStream(0);
+      const tr0 = s0.getVideoTracks()[0];
+      if (tr0 && typeof tr0.requestFrame === 'function') [c.stream, c.manual] = [s0, true];
+      else {
+        s0.getTracks().forEach((tr) => tr.stop());
+        c.stream = c.canvas.captureStream(c.fps);
+      }
+      streamCap = c;
+      streamFrame(true);
+      return c.stream;
     } catch {
       return null;
     }
@@ -1065,7 +1230,7 @@ window.__emu = {
     sendInput();
   },
   /** Diagnostics: what the page sends to the game right now – joypad bits and the Circle Pad (int16). */
-  input: () => ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest }),
+  input: () => ctrInput({ ...inp, slow: inp.slowKey || inp.slowPad || inp.slowTest, tilt: slowTilt(st.gen ?? null) }),
   touch(x, y, down = true) {
     inp.px = Math.round(x * 0xfffe - 0x7fff);
     inp.py = Math.round(y * 0xfffe - 0x7fff);
@@ -1139,7 +1304,10 @@ async function start() {
   st.scale = [1, 2, 3].includes(j.scale) ? j.scale : 1;
   st.update = j.update || null;
   const stop = () => fetch('/api/ctr/stop', { method: 'POST', keepalive: true, headers: { 'content-type': 'application/json', 'x-soullink': '1' }, body: JSON.stringify({ id: st.id }) }).catch(() => {});
-  addEventListener('pagehide', stop);
+  addEventListener('pagehide', () => {
+    st.closing = true; // (the stream ends with the page: nothing to open again)
+    stop();
+  });
   pump().catch((e) => {
     st.ended = true;
     waiters.state.splice(0).forEach((f) => f(null));

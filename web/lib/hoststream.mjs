@@ -14,7 +14,9 @@ export const ACK_BYTES = 256 * 1024;
  * Open the stream at `path` ('/api/ctr/stream?id=…') → a reader, or throws (no session: 404). `WS` / `fetchFn` /
  * `where`: for tests.
  */
-export async function openHostStream(path, { WS = globalThis.WebSocket, fetchFn = globalThis.fetch, where = globalThis.location } = {}) {
+export async function openHostStream(path, { WS = globalThis.WebSocket, fetchFn = globalThis.fetch, where = globalThis.location, transport = null } = {}) {
+  // the fallback when the WebSocket delivers nothing (#77): short responses, each one complete (pullReader)
+  if (transport === 'pull') return pullReader(path.replace('/stream?', '/pull?'), { fetchFn });
   if (WS && where?.host) {
     const ws = await openSocket(WS, `${where.protocol === 'https:' ? 'wss' : 'ws'}://${where.host}${path}`).catch(() => null);
     if (ws) return socketReader(ws);
@@ -82,7 +84,10 @@ export function socketReader(ws) {
       w({ value, done: false });
     } else queue.push(value);
   };
-  ws.onclose = ws.onerror = () => {
+  let why = null; // how it closed (diagnostics, #77): the close code and reason, or an error without one
+  ws.onclose = ws.onerror = (e) => {
+    if (e?.type === 'close') why = { code: e.code, reason: String(e.reason || '').slice(0, 120), clean: !!e.wasClean };
+    else why ||= { error: true };
     closed = true;
     if (waiting) {
       const w = waiting;
@@ -92,6 +97,8 @@ export function socketReader(ws) {
   };
   return {
     kind: 'ws',
+    /** How the socket closed – { code, reason, clean } | { error } – or null while it is open. */
+    closeInfo: () => why,
     // the page asks for the next piece: everything handed before is handled – said once a quarter MB has piled up, and
     // whenever the page has read all there is (then it waits for more: it must never wait on a server that waits for it)
     read() {
@@ -110,6 +117,60 @@ export function socketReader(ws) {
       closed = true;
       try {
         ws.close();
+      } catch {
+        // gone
+      }
+      return Promise.resolve();
+    },
+  };
+}
+
+/** How long the page waits between two failed pulls, and how many in a row end the stream. */
+const PULL_RETRY_MS = 250;
+const PULL_TRIES = 8;
+
+/**
+ * The host's stream fetched piece by piece (server/lib/wsstream.mjs PullStream: GET …/pull?id=…&pull=<token>) – for when
+ * the WebSocket can't deliver (ticket #77: a 3DS picture that never arrived on one Windows PC). Every response is
+ * complete, so security software that holds an HTTP body back until it ends still hands each one over. The same reader
+ * shape: read() → { value, done }, cancel(). A request waits on the server while nothing is there; an answer without
+ * bytes just asks again.
+ */
+export function pullReader(path, { fetchFn = globalThis.fetch } = {}) {
+  const token = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
+  const url = `${path}${path.includes('?') ? '&' : '?'}pull=${token}`;
+  let closed = false;
+  let ended = false;
+  let aborter = null;
+  return {
+    kind: 'pull',
+    async read() {
+      for (let fails = 0; ;) {
+        if (closed || ended) return { value: undefined, done: true };
+        aborter = typeof AbortController === 'function' ? new AbortController() : null;
+        let res = null;
+        try {
+          res = await fetchFn(url, { headers: { 'x-soullink': '1' }, cache: 'no-store', ...(aborter ? { signal: aborter.signal } : {}) });
+        } catch {
+          res = null;
+        }
+        if (closed) return { value: undefined, done: true };
+        if (!res?.ok) {
+          // no session any more (404): the end; anything else (a blocked request, a busy server) is tried again
+          if (res?.status === 404 || ++fails >= PULL_TRIES) return { value: undefined, done: true };
+          await new Promise((r) => setTimeout(r, PULL_RETRY_MS));
+          continue;
+        }
+        fails = 0;
+        if (res.headers?.get?.('x-stream-end') === '1') ended = true;
+        const value = new Uint8Array(await res.arrayBuffer().catch(() => new ArrayBuffer(0)));
+        if (value.length) return { value, done: false };
+      }
+    },
+    cancel() {
+      closed = true;
+      try {
+        aborter?.abort();
       } catch {
         // gone
       }

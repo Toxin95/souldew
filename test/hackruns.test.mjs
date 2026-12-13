@@ -79,7 +79,11 @@ test('the randomizer\'s diagnostics name a patch by its hack, format and checksu
   assert.ok(!JSON.stringify(patchDiag(p)).includes('anna'));
   assert.equal(patchDiag(undefined), null);
   const wizard = readFileSync(new URL('../web/views/soullink.mjs', import.meta.url), 'utf8');
-  const call = wizard.match(/diag\('rando', \{[^\n]*\}\);/)?.[0] || '';
-  assert.match(call, /patch: patchDiag\(/);
-  assert.doesNotMatch(call, /patch: patchId/);
+  // every randomizer entry the wizard writes (the check's answer and a check that failed), on one line or several
+  const calls = wizard.match(/diag\('rando', \{[\s\S]*?\}\);/g) || [];
+  assert.ok(calls.length >= 2, 'the wizard writes the check\'s answer and a failed check to diagnostics');
+  for (const call of calls) {
+    assert.match(call, /patch: patchDiag\(/);
+    assert.doesNotMatch(call, /patch: patchId/);
+  }
 });

@@ -10,6 +10,9 @@
 import { startWorker } from '../sandbox.mjs';
 import { state, content, onChange } from '../state.mjs';
 import { prefersReduced, onMotionChange, createTicker, watch, tabHidden } from '../motion.mjs';
+import { sizing } from './sizing.mjs';
+
+export { sizing };
 
 const ticker = createTicker();
 const instances = new Map(); // worker id → instance
@@ -18,22 +21,14 @@ let workerGen = -1;
 let nextId = 1;
 const statWaiters = [];
 
-/** the native grid for an avatar box of `css` px at device ratio dpr (null: too small for a frame) */
-export function sizing(css, dpr = 1) {
-  if (!(css >= 20)) return null;
-  const dev = css * dpr;
-  const small = css < 56;
-  const k = Math.max(1, Math.round(dev / (small ? 19 : 40)));
-  const N = Math.max(12, 2 * Math.round(dev / k / 2));
-  const O = small ? 2 : Math.max(3, Math.min(Math.floor(N * 0.15), Math.floor((16 * dpr) / k)));
-  return { k, N, O, small, dev };
-}
-
 function getWorker() {
   if (worker && workerGen === state.generation) return worker;
   worker?.terminate();
   workerGen = state.generation;
   worker = startWorker({ hostModule: 'frames/worker-host.mjs', freeModule: 'content/frames-free.mjs', packText: content.framesModule, packExport: 'RECIPES', name: 'souldew-frames' });
+  // baked recipes (plain data – frames/bake.mjs) are handed over as a message, never as code: what a client that runs no
+  // pack code draws the premium frames from (the iPhone app drops frames.mjs); the desktop keeps the verified module
+  if (!content.framesModule && content.framesBaked?.length) worker.postMessage({ op: 'recipes', recipes: content.framesBaked });
   worker.onmessage = (e) => {
     const m = e.data || {};
     if (m.op === 'stats') {
@@ -133,8 +128,14 @@ export function mountFrame(el, recipeId, size, opts = {}) {
     const { z, meta, cv } = st;
     if (!z || !meta || !cv) return;
     const dpr = globalThis.devicePixelRatio || 1;
-    const css = (meta.G * z.k) / dpr;
-    const off = (z.O * z.k + (z.N * z.k - z.dev) / 2) / dpr;
+    let css = (meta.G * z.k) / dpr;
+    let off = (z.O * z.k + (z.N * z.k - z.dev) / 2) / dpr;
+    // a baked frame drawn at its nearest baked size (the worker says which): scaled so its avatar box is this box
+    if (meta.N && (meta.N !== z.N || meta.O !== z.O)) {
+      const k = z.dev / meta.N;
+      css = (meta.G * k) / dpr;
+      off = (meta.O * k) / dpr;
+    }
     cv.style.width = cv.style.height = `${css}px`;
     cv.style.left = cv.style.top = `${-off}px`;
     cv.style.visibility = '';

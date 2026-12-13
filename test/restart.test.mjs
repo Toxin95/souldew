@@ -82,7 +82,7 @@ test('run names count up from the base name', () => {
   assert.equal(numberedName('A (b)', [{ name: 'A (b)' }]), 'A (b) #2');
 });
 
-test('joining a plain run: any release of the same game fits, the exact one first; randomized/patched runs need the exact one', async () => {
+test('joining a plain run: any release of the same game fits, the exact one first; patched runs and one world for everyone need the exact one', async () => {
   const { needsIdenticalRom } = await import('../shared/restart.mjs');
   const rootOf = (id) => ({ 'pokemon-platinum-eu': 'pokemon-platinum', 'pokemon-platinum-de': 'pokemon-platinum' }[id] || id);
   const roms = [
@@ -96,13 +96,48 @@ test('joining a plain run: any release of the same game fits, the exact one firs
   assert.equal(needsIdenticalRom(plain), false);
   assert.deepEqual(baseRomsFor(plain, roms, rootOf).map((r) => r.id), ['rev0', 'rev1', 'eu']);
   assert.deepEqual(baseRomsFor({ ...plain, base: { crc: '00000000' } }, roms, rootOf).map((r) => r.id), ['rev1', 'eu', 'rev0'], 'host’s release missing: the other ones');
-  const randomized = { ...plain, randomizer: { enabled: true } };
+  // randomized with one world for everyone: the exact release; with a world per player (the default): any release
+  const randomized = { ...plain, randomizer: { enabled: true, sharedSeed: true } };
   assert.equal(needsIdenticalRom(randomized), true);
   assert.deepEqual(baseRomsFor(randomized, roms, rootOf).map((r) => r.id), ['rev0']);
   assert.deepEqual(baseRomsFor({ ...randomized, base: { crc: '00000000' } }, roms, rootOf), []);
+  const ownWorlds = { ...plain, randomizer: { enabled: true, sharedSeed: false } };
+  assert.deepEqual(baseRomsFor(ownWorlds, roms, rootOf).map((r) => r.id), ['rev0', 'rev1', 'eu']);
+  assert.deepEqual(baseRomsFor({ ...ownWorlds, base: { crc: '00000000' } }, roms, rootOf).map((r) => r.id), ['rev1', 'eu', 'rev0']);
+  assert.deepEqual(baseRomsFor(ownWorlds, roms).map((r) => r.id), ['rev0'], 'a restart: exact');
   const patched = { ...plain, patch: { name: 'Hack', sha1: 'x' } };
   assert.equal(needsIdenticalRom(patched), true);
   assert.deepEqual(baseRomsFor(patched, roms, rootOf).map((r) => r.id), ['rev0']);
   // without rootOf (restarting your own run) it stays exact
   assert.deepEqual(baseRomsFor(plain, roms).map((r) => r.id), ['rev0']);
+});
+
+test('joining a partner\'s new attempt from the play page (#69): the old game doesn\'t start again, no dialog stays stuck', async () => {
+  const { readFileSync } = await import('node:fs');
+  const read = (p) => readFileSync(new URL(`../web/${p}`, import.meta.url), 'utf8');
+  const offer = read('views/restart.mjs');
+  const body = offer.slice(offer.indexOf('export function RestartOffer'), offer.indexOf('/** The run ran out of lives'));
+  // the game closes first; then, before anything waits, off the play page – the page starts the run's game again
+  // otherwise, and that game blocked the switch to the new run ("Your game is still running" + "Run failed" stacked)
+  assert.match(body, /const join = \(\) => closeSession\(doJoin\);/);
+  const doJoin = body.slice(body.indexOf('const doJoin = async'));
+  assert.ok(doJoin.indexOf("if (route?.route === 'play') navigate('soullink'") < doJoin.indexOf('await '), 'leaves the play page before the first wait');
+  // the server's answer is waited for at most JOIN_WAIT_MS – then the buttons work again with a message to retry
+  assert.match(doJoin, /await within\(api\.post\('\/api\/runs\/import', \{ pack: offer\.pack \}\), JOIN_WAIT_MS\)/);
+  assert.match(doJoin, /e\.code === 'timeout' \? t\('restart\.offerSlow'/);
+  assert.match(doJoin, /setBusy\(false\);\n\s+\}\n\s+\};/);
+  const JOIN_WAIT_MS = Number(/export const JOIN_WAIT_MS = (\d+);/.exec(offer)[1]);
+  assert.ok(JOIN_WAIT_MS >= 10000 && JOIN_WAIT_MS <= 60000);
+
+  const app = read('app.mjs');
+  // a closed game is gone at once for whatever runs right after (the run switch) – not only at the next render
+  assert.match(app, /const endSession = useCallback\(\(\) => \{[\s\S]{0,400}sessionRef\.current = null;\n\s+setSession\(null\);/);
+  // closing the offer (joined, Later, ×) also closes the "run is over" notice it stood in for – no second dialog after
+  assert.match(app, /const closeRestartOffer = useCallback\(\(\) => \{[\s\S]{0,400}sl-restart-seen-[\s\S]{0,200}setRunOver\(null\);/);
+  assert.match(app, /<\$\{RestartOffer\} offer=\$\{restartOffer\} onClose=\$\{closeRestartOffer\} \/>/);
+  // an error inside one of the app-wide dialogs closes it with a toast instead of leaving a modal that blocks the window
+  assert.match(read('lib/ui.mjs'), /export function DialogBoundary\(\{ children, id, onError, toast \}\)/);
+  for (const c of ['DeathAlert', 'RunOverNotice', 'RestartOffer']) {
+    assert.ok(new RegExp(`<\\$\\{DialogBoundary\\} .*toast=\\$\\{toast\\}>\\n\\s+<\\$\\{${c}\\} `).test(app), `${c} has its boundary`);
+  }
 });

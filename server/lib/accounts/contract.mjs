@@ -70,6 +70,8 @@ export const API = {
   trial: '/v1/entitlements/trial',
   // §14 "Find a SoulLink partner" – the accounts service hands the post to the souldew Discord bot
   lfg: '/v1/lfg',
+  // the Community Hub (docs/HUB.md on the accounts service): every /v1/hub/<path> – ./hub.mjs hubPath
+  hub: '/v1/hub',
   // §10 packs
   packs: '/v1/packs',
   packDownload: (id) => `/v1/packs/${seg(id)}/download`,

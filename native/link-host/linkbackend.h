@@ -47,6 +47,12 @@ struct link_seat_config {
   const uint8_t *state;    // the player's running game as the fast player's core saves it (export_state's format), or NULL
   size_t state_len;
   const char *model;       // Game Boy family: "dmg" (the original Game Boy) or "cgb" (Game Boy Color, the default); NULL
+  /**
+   * GBA: bytes for the cartridge ROM's copy in memory, "ADDR:HEX[,ADDR:HEX…]" (bus addresses) or NULL – the hard level
+   * cap of that seat's player (shared/live/hardcap.mjs). Written after the game loaded, before it runs: every peer gets
+   * the same list for each seat (the seat's player announced its cap), so the consoles stay the same everywhere.
+   */
+  const char *patch;
 };
 
 /** How a set of seats starts (open). */
@@ -60,6 +66,12 @@ struct link_open {
    * Nothing there must match another computer; a link session opens the seats again (solo false) from their states.
    */
   bool solo;
+  /** Alone: this computer's DS wireless address ("00:53:12:34:56:78", --mac), the one its fast player gives the games
+   *  (two players' running games must not share one – docs/MULTIPLAYER-DS.md); NULL: melonDS's default. */
+  const char *mac;
+  /** Alone: the game clock setting – the clocks run at the computer's time plus this many seconds (--clock; 0 in a link
+   *  session, whose clock is rtc_ms). */
+  int64_t clock_s;
 };
 
 struct link_backend {

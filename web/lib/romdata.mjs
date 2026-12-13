@@ -6,7 +6,8 @@ export const ROMDATA_RETRY_MS = [35000, 90000, 240000];
 
 /**
  * The ROM's data for `src` to `apply(answer)`: the first answer, and while the server couldn't read the file – no answer,
- * or no header at all (every game file has one) – asked again a few times, applied once it has one. A 3DS game a virus
+ * no header at all (every game file has one) or a scan that failed (`failed`) – asked again a few times, applied once
+ * it has one. A 3DS game a virus
  * scanner held for a moment read as "nothing", and the place sign stayed away for the whole session (ticket #21).
  * Stops once `current()` is false (another game). `wait(ms)` and `get(src)` are for tests.
  */
@@ -14,7 +15,8 @@ export async function watchRomData(src, apply, { retry = ROMDATA_RETRY_MS, wait 
   let j = await get(src);
   if (!current()) return;
   apply(j);
-  for (let i = 0; !j?.header && i < retry.length; i++) {
+  // (a scan that failed – too slow on a weak PC, ticket #52 – may know the header already: asked again all the same)
+  for (let i = 0; (!j?.header || j.failed) && i < retry.length; i++) {
     await wait(retry[i]);
     if (!current()) return;
     j = await get(src);

@@ -1,0 +1,2252 @@
+{
+ "id": "boundless-black-2",
+ "hacks": [
+  "boundless-black-2"
+ ],
+ "core": "desmume",
+ "note": "Boundless Black 2 v1.0.8 from a new game (run on the patched ROM, game code IMWE): its own memory layout for the position (x/y at 0x022A93C6/0x022A93CE, the zone +0x46F80 from the pointer at 0x02000024; in the Aspertia Gate x/y often read 0). Mash A through the intro (name AAAAAAA), the Challenge Mode key dialog on the ground floor (the house exit is retried), Hugh, the school, the Pokémon Center, the Lookout and Bianca – the starter, the rival battle, then the gate: out of its north side to Route 19, where Bianca catches a Purrloin in her demo (no battle of the player's). Into the tall grass east of the path, a wild Pokémon (seen: Skwovet, Patrat), and a catch with one of the ten Poké Balls the game has already given (Bag → Poké Balls).",
+ "pos": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]",
+ "steps": [
+  {
+   "do": "wait",
+   "frames": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 9000,
+   "until": "overworld"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 3000
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 6,
+   "y": 8
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 6
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 2500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 600
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 600
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 6,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 6,
+   "y": 12,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 6,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 6,
+   "y": 12,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 6,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 6,
+   "y": 12,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 6,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 6,
+   "y": 12,
+   "map": 428,
+   "leave": true
+  },
+  {
+   "do": "wait",
+   "frames": 60
+  },
+  {
+   "do": "shot",
+   "name": "out"
+  },
+  {
+   "do": "check",
+   "name": "out"
+  },
+  {
+   "do": "log",
+   "name": "pos:out",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 2000
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 600
+  },
+  {
+   "do": "walk",
+   "dir": "DOWN",
+   "steps": 1,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "x": 43
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 650
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 650
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 740,
+   "map": 427,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1200
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1200
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "log",
+   "name": "pos:hugh",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "hugh"
+  },
+  {
+   "do": "check",
+   "name": "hugh"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 4,
+   "x": 6
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 30,
+   "map": 429,
+   "leave": true
+  },
+  {
+   "do": "wait",
+   "frames": 90
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 751
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 740
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 751
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 740
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 751
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 4,
+   "x": 37,
+   "y": 740
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "log",
+   "name": "pos:school",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "school"
+  },
+  {
+   "do": "check",
+   "name": "school"
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 48,
+   "y": 741
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 48,
+   "y": 741
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 48,
+   "y": 741
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 48,
+   "y": 741
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 48,
+   "y": 741
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "log",
+   "name": "pos:pc",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "pc"
+  },
+  {
+   "do": "check",
+   "name": "pc"
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 712
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "log",
+   "name": "pos:gate",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "gate"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 900
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 200
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 6,
+   "x": 52,
+   "y": 726
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 3,
+   "x": 46
+  },
+  {
+   "do": "press",
+   "keys": "UP",
+   "hold": 4,
+   "gap": 10
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 2500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1800
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 600
+  },
+  {
+   "do": "shot",
+   "name": "keys"
+  },
+  {
+   "do": "check",
+   "name": "keys"
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 8,
+   "x": 36,
+   "y": 724
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 38,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 37,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 38,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 37,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 38,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 37,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 38,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 37,
+   "y": 690
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "log",
+   "name": "pos:lookout",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "lookout"
+  },
+  {
+   "do": "check",
+   "name": "lookout"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 20
+  },
+  {
+   "do": "go",
+   "x": 37,
+   "order": "x",
+   "required": false,
+   "patience": 6,
+   "hold": 16,
+   "note": "next to Bianca (a short press only turns round)"
+  },
+  {
+   "do": "press",
+   "keys": "LEFT",
+   "hold": 4,
+   "gap": 10
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 12000,
+   "until": "party",
+   "required": true
+  },
+  {
+   "do": "shot",
+   "name": "starter"
+  },
+  {
+   "do": "check",
+   "name": "starter"
+  },
+  {
+   "do": "log",
+   "name": "pos:starter",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "DOWN"
+    ],
+    [
+     "DOWN"
+    ],
+    [
+     "A"
+    ]
+   ],
+   "max": 6000,
+   "hold": 16,
+   "every": 4,
+   "until": "battle",
+   "required": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "shot",
+   "name": "rival"
+  },
+  {
+   "do": "check",
+   "name": "rival"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "shot",
+   "name": "rival2"
+  },
+  {
+   "do": "check",
+   "name": "rival2"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 700
+  },
+  {
+   "do": "shot",
+   "name": "rival3"
+  },
+  {
+   "do": "check",
+   "name": "rival3"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 8000,
+   "until": "nobattle"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 600
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 8000,
+   "until": "nobattle"
+  },
+  {
+   "do": "shot",
+   "name": "after"
+  },
+  {
+   "do": "check",
+   "name": "after"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 2500
+  },
+  {
+   "do": "shot",
+   "name": "pc2"
+  },
+  {
+   "do": "check",
+   "name": "pc2"
+  },
+  {
+   "do": "log",
+   "name": "pos:pc2",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 7,
+   "y": 16,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 20,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 7,
+   "y": 16,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 20,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 7,
+   "y": 16,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 20,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "wait",
+   "frames": 90
+  },
+  {
+   "do": "log",
+   "name": "pos:pcout",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 4000
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 7,
+   "y": 16,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 20,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 3,
+   "x": 7,
+   "y": 16,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 3,
+   "y": 20,
+   "map": 435,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "walk",
+   "dir": "RIGHT",
+   "steps": 2,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "go",
+   "order": "x",
+   "required": false,
+   "patience": 4,
+   "x": 52
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 711
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 700,
+   "map": 427,
+   "leave": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "shot",
+   "name": "gate"
+  },
+  {
+   "do": "check",
+   "name": "gate"
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 4,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 4,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 4,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 4,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 300
+  },
+  {
+   "do": "go",
+   "order": "y",
+   "required": false,
+   "patience": 4,
+   "y": 0,
+   "map": 438,
+   "leave": true
+  },
+  {
+   "do": "wait",
+   "frames": 150
+  },
+  {
+   "do": "shot",
+   "name": "gate"
+  },
+  {
+   "do": "check",
+   "name": "gate"
+  },
+  {
+   "do": "log",
+   "name": "pos:gate2",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "go",
+   "order": "yx",
+   "required": false,
+   "patience": 4,
+   "x": 1,
+   "y": 2
+  },
+  {
+   "do": "walk",
+   "dir": "LEFT",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "wait",
+   "frames": 120
+  },
+  {
+   "do": "walk",
+   "dir": "DOWN",
+   "steps": 1,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "walk",
+   "dir": "LEFT",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "wait",
+   "frames": 120
+  },
+  {
+   "do": "walk",
+   "dir": "DOWN",
+   "steps": 1,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "walk",
+   "dir": "LEFT",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "wait",
+   "frames": 120
+  },
+  {
+   "do": "walk",
+   "dir": "DOWN",
+   "steps": 1,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "walk",
+   "dir": "LEFT",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "wait",
+   "frames": 120
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "walk",
+   "dir": "RIGHT",
+   "steps": 4,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "wait",
+   "frames": 120
+  },
+  {
+   "do": "wait",
+   "frames": 30
+  },
+  {
+   "do": "log",
+   "name": "pos:outside",
+   "expr": "[(b=>b[0]|b[1]<<8)(read(0x02000000+((p=>(p[0]|p[1]<<8|p[2]<<16)&0xffffff)(read(0x02000024,4)))+0x46f80,2)), (b=>b[0]|b[1]<<8)(read(0x022a93c6,2)), (b=>b[0]|b[1]<<8)(read(0x022a93ce,2))]"
+  },
+  {
+   "do": "shot",
+   "name": "outside"
+  },
+  {
+   "do": "check",
+   "name": "route19"
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 400,
+   "note": "Bianca: her catching demo starts"
+  },
+  {
+   "do": "walk",
+   "dir": "UP",
+   "steps": 3,
+   "hold": 16,
+   "gap": 2
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 400
+  },
+  {
+   "do": "shot",
+   "name": "demo"
+  },
+  {
+   "do": "check",
+   "name": "demo"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "A"
+    ]
+   ],
+   "max": 3000
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 3000
+  },
+  {
+   "do": "wait",
+   "frames": 40
+  },
+  {
+   "do": "check",
+   "name": "after-demo-1",
+   "note": "the app reads every 0.7 s: it sees the demo end (three overworld reads) before the next battle"
+  },
+  {
+   "do": "wait",
+   "frames": 40
+  },
+  {
+   "do": "check",
+   "name": "after-demo-2"
+  },
+  {
+   "do": "wait",
+   "frames": 40
+  },
+  {
+   "do": "check",
+   "name": "after-demo"
+  },
+  {
+   "do": "go",
+   "order": "xy",
+   "x": 61,
+   "y": 693,
+   "required": false,
+   "patience": 4,
+   "note": "into the tall grass east of the path"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "UP"
+    ],
+    [
+     "UP"
+    ],
+    [
+     "DOWN"
+    ],
+    [
+     "DOWN"
+    ]
+   ],
+   "hold": 20,
+   "every": 22,
+   "max": 15000,
+   "until": "battle",
+   "required": true
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 500
+  },
+  {
+   "do": "shot",
+   "name": "wild"
+  },
+  {
+   "do": "check",
+   "name": "wild"
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 240
+  },
+  {
+   "do": "press",
+   "keys": "DOWN",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "RIGHT",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 2500,
+   "until": "nobattle",
+   "required": false
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 240
+  },
+  {
+   "do": "press",
+   "keys": "DOWN",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "RIGHT",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 2500,
+   "until": "nobattle",
+   "required": false
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 240
+  },
+  {
+   "do": "press",
+   "keys": "DOWN",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "RIGHT",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 2500,
+   "until": "nobattle",
+   "required": false
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 240
+  },
+  {
+   "do": "press",
+   "keys": "DOWN",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "RIGHT",
+   "hold": 4,
+   "gap": 30
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "press",
+   "keys": "A",
+   "hold": 4,
+   "gap": 90
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 2500,
+   "until": "nobattle",
+   "required": false
+  },
+  {
+   "do": "mash",
+   "keys": [
+    [
+     "B"
+    ]
+   ],
+   "max": 1500
+  },
+  {
+   "do": "shot",
+   "name": "caught"
+  },
+  {
+   "do": "check",
+   "name": "caught"
+  }
+ ],
+ "expect": {
+  "out": {
+   "place": "Aspertia City"
+  },
+  "starter": {
+   "party": {
+    "species": [
+     495,
+     498,
+     501
+    ],
+    "level": 5
+   }
+  },
+  "rival": {
+   "battle": {
+    "kind": "trainer",
+    "level": 5
+   }
+  },
+  "gate": {
+   "place": "Aspertia Gate"
+  },
+  "route19": {
+   "place": "Route 19"
+  },
+  "demo": {
+   "battle": {
+    "kind": "wild",
+    "species": 509,
+    "level": 2
+   }
+  },
+  "after-demo-1": {
+   "battle": null
+  },
+  "after-demo-2": {
+   "battle": null
+  },
+  "after-demo": {
+   "battle": null
+  },
+  "wild": {
+   "battle": {
+    "kind": "wild"
+   }
+  },
+  "caught": {
+   "catch": {
+    "area": "Route 19"
+   }
+  }
+ }
+}

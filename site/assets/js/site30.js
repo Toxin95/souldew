@@ -35,28 +35,7 @@
     io.observe(el);
   };
 
-  // ---------- nav ----------
-  const nav = $('[data-nav]');
-  const onNav = () => nav && nav.classList.toggle('scrolled', window.scrollY > 24);
-  onNav();
-  window.addEventListener('scroll', onNav, { passive: true });
-  const menu = $('[data-nav-dl]');
-  if (menu) {
-    const close = () => { menu.open = false; };
-    document.addEventListener('click', (e) => { if (menu.open && !menu.contains(e.target)) close(); });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && menu.open) { close(); $('summary', menu).focus(); } });
-    for (const a of $$('a', menu)) a.addEventListener('click', close);
-  }
-
-  // ---------- reveal: staggered by order among siblings ----------
-  const revealIO = new IntersectionObserver((entries) => {
-    for (const e of entries) if (e.isIntersecting) { e.target.classList.add('in'); revealIO.unobserve(e.target); }
-  }, { rootMargin: '0px 0px -6% 0px' });
-  for (const el of $$('[data-reveal]')) {
-    const sibs = [...el.parentElement.children].filter((c) => c.hasAttribute('data-reveal'));
-    el.style.setProperty('--i', String(Math.min(sibs.indexOf(el), 6)));
-    revealIO.observe(el);
-  }
+  // the header (mega menu) and the reveal: common.js
 
   // ---------- hero: the heart pops between the two players; the handhelds drift with the scroll ----------
   const emote = $('[data-emote]');
@@ -386,7 +365,7 @@
   // The links point at the releases page until the GitHub API names the files; a missing file keeps that link.
   const mb = (bytes) => `${Math.round(bytes / 1048576)} MB`;
   const apply = (rel) => {
-    for (const key of ['mac', 'win', 'linux', 'deb']) {
+    for (const key of ['mac', 'macx64', 'win', 'linux', 'deb']) {
       const asset = rel[key];
       for (const a of $$(`[data-dl="${key}"]`)) a.href = asset ? asset.url : RELEASES;
       for (const m of $$(`[data-dl-size="${key}"]`)) m.textContent = asset ? mb(asset.size) : '';
@@ -394,7 +373,7 @@
     }
     for (const v of $$('[data-dl-version]')) v.textContent = `v${rel.version} · ${T.free}`;
   };
-  const CACHE_KEY = 'souldew-release-v3';
+  const CACHE_KEY = 'souldew-release-v4'; // v4: with the Intel Mac DMG
   const loadRelease = async () => {
     try {
       const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || 'null');
@@ -405,7 +384,7 @@
     const data = await res.json();
     const assets = Array.isArray(data.assets) ? data.assets : [];
     const find = (re) => { const x = assets.find((a) => re.test(a.name)); return x ? { url: x.browser_download_url, size: x.size, name: x.name } : null; };
-    const rel = { version: String(data.tag_name || '').replace(/^v/, ''), mac: find(/^souldew-.+-arm64\.dmg$/i), win: find(/^souldew-.+-win-x64-setup\.exe$/i),
+    const rel = { version: String(data.tag_name || '').replace(/^v/, ''), mac: find(/^souldew-.+-arm64\.dmg$/i), macx64: find(/^souldew-.+-x64\.dmg$/i), win: find(/^souldew-.+-win-x64-setup\.exe$/i),
       linux: find(/^souldew-.+-linux-x86_64\.AppImage$/i), deb: find(/^souldew-.+-linux-amd64\.deb$/i) };
     try { sessionStorage.setItem(CACHE_KEY, JSON.stringify({ t: Date.now(), rel })); } catch { /* fine */ }
     return rel;

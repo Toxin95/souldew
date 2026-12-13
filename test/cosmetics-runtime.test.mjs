@@ -188,6 +188,38 @@ test('frames: sized to the avatar box as laid out – a 104 px avatar the CSS sh
   f.destroy();
 });
 
+test('frames: baked pack frames (plain data) reach the worker as a message, never as code; the module wins where it exists', () => {
+  const baked = [{ id: 'tide-ring', pal: { a: '#102030' }, layers: [['ring', { ramp: ['a'] }]], small: { layers: [['ring', { ramp: ['a'] }]] } }];
+  S.setContent({ framesBaked: baked, frameIds: ['tide-ring'] });
+  S.update({});
+  const av = el('span', [80, 80]);
+  av.appendChild(el('img'));
+  const f = mountFrame(av, 'tide-ring', 80);
+  const [w] = workers;
+  assert.doesNotMatch(w.src, /RECIPES|tide-ring/, 'no pack text in the worker source');
+  const iRec = w.sent.findIndex((m) => m.op === 'recipes');
+  const iMount = w.sent.findIndex((m) => m.op === 'mount');
+  assert.ok(iRec >= 0 && iRec < iMount, 'the recipes arrive before the first mount');
+  assert.deepEqual(w.sent[iRec].recipes, baked);
+  // the worker drew the nearest baked size (N 36 for a 40-grid box): the canvas is scaled so its avatar box is this box
+  const mount = w.sent[iMount];
+  assert.deepEqual([mount.N, mount.O], [40, 6]);
+  w.reply({ op: 'meta', id: mount.id, G: 46, N: 36, O: 5, fps: 12, animated: false, still: 0, intro: null, small: false });
+  const cv = av.children[1];
+  assert.equal(cv.style.width, `${(46 * 160) / 36 / 2}px`);
+  assert.equal(cv.style.left, `${-(5 * 160) / 36 / 2}px`);
+  f.destroy();
+  S.setContent({ framesModule: 'export const RECIPES = [];', framesBaked: baked, frameIds: ['tide-ring'] });
+  S.update({});
+  const f2 = mountFrame(av, 'tide-ring', 80);
+  const w2 = [...workers].pop();
+  assert.match(w2.src, /RECIPES/);
+  assert.ok(!w2.sent.some((m) => m.op === 'recipes'), 'the desktop keeps the verified module: no baked copy on top');
+  f2.destroy();
+  S.setContent(null);
+  S.update({});
+});
+
 test('worker source: no pack → only the free content; the pack text is used as given otherwise', () => {
   const free = workerSource({ hostModule: 'frames/worker-host.mjs', freeModule: 'content/frames-free.mjs' });
   assert.match(free, /__souldewHost\(\[\.\.\.__souldewFree, \.\.\.\[\]\]\)/);

@@ -6,7 +6,7 @@
 <title>EmulatorJS Test</title>
 <!--
   Minimal EmulatorJS 4.2.3 test page (offline, vendored files only, no ROMs shipped).
-  Usage:  emu-test.html?rom=<url>&core=<melonds|desmume2015|desmume|mgba|gambatte|nds|gba|gb>
+  Usage:  emu-test.html?rom=<url>&core=<melonds|desmume2015|desmume|mgba|nds|gba|gb>   (gb: mgba – souldew ships no Gambatte)
   Optional: &threads=1 (needs COOP/COEP -> crossOriginIsolated), &debug=1 (loads src/*.js, verbose core log),
             &ui=1 (keep EmulatorJS's own menu bar), &name=<save base name>
   Console: await __emu.locateRam(); __emu.ram(); __emu.read32(0x02000000) ...
@@ -40,7 +40,8 @@
 (() => {
   const q = new URLSearchParams(location.search);
   const rom = q.get('rom');
-  const core = q.get('core') || 'melonds';
+  // GB/GBC run on mgba (EmulatorJS' own alias "gb" means Gambatte, which souldew no longer ships)
+  const core = ['gb', 'gbc', 'gambatte'].includes(q.get('core')) ? 'mgba' : q.get('core') || 'melonds';
   const status = (t) => { document.getElementById('status').textContent = t; };
   if (!q.get('ui')) document.body.classList.add('noui');
   if (!rom) { status('missing ?rom=<url>&core=<core>'); return; }
@@ -48,7 +49,7 @@
   // ---- EmulatorJS configuration (read once by vendor/emulatorjs/loader.js) ----
   window.EJS_player = '#game';
   window.EJS_pathtodata = 'vendor/emulatorjs/';
-  window.EJS_core = core;                        // core name or system alias ("nds"->melonds, "gba"->mgba, "gb"->gambatte)
+  window.EJS_core = core;                        // core name or system alias ("nds"->melonds, "gba"->mgba)
   window.EJS_gameUrl = rom;                      // URL string, or File/Blob/ArrayBuffer/Uint8Array
   if (q.get('name')) window.EJS_gameName = q.get('name'); // base name for .sav/.state + settings key
   window.EJS_startOnLoaded = true;               // no "Start Game" button
@@ -124,17 +125,10 @@
   //   mgba GBA: state = 16-byte RASTATE header + GBASerializedState; IWRAM @+0x19000 (32 KB), EWRAM @+0x21000 (256 KB).
   //             In the heap EWRAM and IWRAM are one block (EWRAM first) -> base = EWRAM, size 0x48000.
   //   mgba GB : WRAM (32 KB) @ state +16+0x4400.
-  //   gambatte: tagged state; WRAM follows the label "wram\0" + 3-byte big-endian length.
   function stateRamSpec(st) {
     const c = E().getCore(), sys = system();
     if (c === 'mgba' && sys === 'gba') return { off: 16 + 0x21000, len: 0x40000, size: 0x48000 };
     if (c === 'mgba') return { off: 16 + 0x4400, len: 0x8000, size: 0x8000 };
-    if (c === 'gambatte') {
-      const p = indexOfBytes(st, new TextEncoder().encode('wram\0'));
-      if (p < 0) return null;
-      const len = (st[p + 5] << 16) | (st[p + 6] << 8) | st[p + 7];
-      return { off: p + 8, len, size: len };
-    }
     return null;
   }
   function locateFromState() {

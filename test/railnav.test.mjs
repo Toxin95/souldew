@@ -9,16 +9,17 @@ import { NAV_GROUPS, FOOT_SECTIONS, RAIL_ROUTES, railGroups } from '../web/lib/r
 const app = readFileSync(new URL('../web/app.mjs', import.meta.url), 'utf8');
 const css = readFileSync(new URL('../web/styles.css', import.meta.url), 'utf8');
 
-test('order: Library, SoulLink, Nuzlocke – a line – Friends, Trophies – a line – Connection, Stream', () => {
-  assert.deepEqual(NAV_GROUPS, [['library', 'soullink', 'nuzlocke'], ['friends', 'trophies'], ['link', 'stream']]);
+test('order: Library, SoulLink, Nuzlocke – a line – Friends, Community, Trophies – a line – Connection, Stream', () => {
+  assert.deepEqual(NAV_GROUPS, [['library', 'soullink', 'nuzlocke'], ['friends', 'community', 'trophies'], ['link', 'stream']]);
   assert.deepEqual(FOOT_SECTIONS, ['settings', 'guide']);
   // nothing that was in the rail is gone, and the rail reaches the souldew+ page
-  for (const id of ['library', 'soullink', 'nuzlocke', 'link', 'friends', 'stream', 'trophies', 'settings', 'guide', 'plus']) assert.ok(RAIL_ROUTES.includes(id), id);
+  for (const id of ['library', 'soullink', 'nuzlocke', 'link', 'friends', 'community', 'stream', 'trophies', 'settings', 'guide', 'plus']) assert.ok(RAIL_ROUTES.includes(id), id);
 });
 
-test('signed out: no Friends entry, no empty group', () => {
-  const out = new Set(['library', 'soullink', 'nuzlocke', 'link', 'stream', 'trophies', 'settings', 'guide']);
-  assert.deepEqual(railGroups(out), [['library', 'soullink', 'nuzlocke'], ['trophies'], ['link', 'stream']]);
+test('signed out: no Friends entry (Community stays – it says how to sign in), no empty group', () => {
+  const out = new Set(['library', 'soullink', 'nuzlocke', 'link', 'community', 'stream', 'trophies', 'settings', 'guide']);
+  assert.deepEqual(railGroups(out), [['library', 'soullink', 'nuzlocke'], ['community', 'trophies'], ['link', 'stream']]);
+  assert.match(app, /\{ id: 'community', label: t\('nav\.community', 'Community'\)/, 'not behind social.signedIn');
   assert.deepEqual(railGroups(new Set(['library'])), [['library']]);
   assert.deepEqual(railGroups(), NAV_GROUPS);
 });

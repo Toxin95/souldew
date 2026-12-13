@@ -268,6 +268,46 @@ test('Unbound / Radical Red: the team at FireRed\'s address, unencrypted, with t
   assert.equal(readLiveBattle(entry, read, T, state, party), null, 'over with the flag');
 });
 
+test('Unbound loading a save: a lone copy found while gPlayerPartyCount is still 0 gives way to the real team at FireRed\'s address (ticket #51)', () => {
+  const fr = findEntry(json('addresses.json'), { platform: 'gba', code: 'BPRE' });
+  const entry = expandedEntry(fr, null);
+  const ids = Object.assign([], { 445: 392, 248: 248, 812: 812 });
+  const T = new LiveTables({ charsetGen3: cs3 }).withSpecies({ engine: 'expanded', map: ids }, {});
+  const mem = new Map();
+  const put = (a, bytes) => bytes.forEach((b, i) => mem.set(a + i, b));
+  const read = (a, n) => Uint8Array.from({ length: n }, (_, i) => mem.get(a + i) ?? 0);
+  const ME = 0x7e0e3343;
+  const lead = plainPk3({ pid: 0xd681a1e5, otId: ME, species: 445, level: 100, hp: 293, maxHp: 293 });
+  const second = plainPk3({ pid: 0x804e5bce, otId: ME, species: 248, level: 100, hp: 403, maxHp: 403 });
+  const rilla = plainPk3({ pid: 0xdffe72b6, otId: ME, species: 812, level: 100, hp: 341, maxHp: 341 });
+  // the game is loading the save: the party count still 0, a copy of one Pokémon in a buffer with a 1 three bytes in
+  // front of it (what Unbound's Battle Tower save showed at 0x02025690)
+  put(0x02024029, [0]);
+  put(0x0202568d, [1]);
+  put(0x02025690, [...rilla]);
+  const state = {};
+  const first = readLiveParty(entry, read, T, state);
+  assert.equal(state.party3, 0x02025690, 'the search takes the copy – nothing else holds a team yet');
+  assert.deepEqual(first.party.map((m) => m.species), [812]);
+  // the save is loaded: three Pokémon at FireRed's gPlayerParty; the copy stays in its buffer
+  put(0x02024029, [3]);
+  put(0x02024284, [...lead, ...second, ...rilla]);
+  state.baseCheck3 = Date.now(); // (checked a moment ago: the copy is still read)
+  assert.deepEqual(readLiveParty(entry, read, T, state).party.map((m) => m.species), [812]);
+  state.baseCheck3 = 0; // (a few seconds later)
+  const r = readLiveParty(entry, read, T, state);
+  assert.equal(state.party3, 0x02024284, 'FireRed\'s gPlayerParty');
+  assert.equal(state.count3, 0x02024029);
+  assert.deepEqual(r.party.map((m) => [m.species, m.key]), [[392, 'g3-d681a1e5-7e0e3343'], [248, 'g3-804e5bce-7e0e3343'], [812, 'g3-dffe72b6-7e0e3343']]);
+  // an engine whose base address holds no team (Run & Bun): the team the search found stays
+  const other = {};
+  put(0x02024029, [0]);
+  readLiveParty(entry, read, T, other);
+  other.baseCheck3 = 0;
+  readLiveParty(entry, read, T, other);
+  assert.equal(other.party3, 0x02025690);
+});
+
 test('a hack\'s own item names reach the run document and the stream API; the disk cache keeps them', async () => {
   registerHooks({ resolve: (spec, ctx, next) => (spec.startsWith('/shared/') ? next(new URL(spec.slice(1), ROOT).href, ctx) : next(spec, ctx)) });
   const R = await import('../web/lib/run.mjs');

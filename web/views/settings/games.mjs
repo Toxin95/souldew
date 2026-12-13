@@ -1,10 +1,12 @@
-// Settings › Games: the library folder and the folders it includes, which emulator plays each system, installing one.
+// Settings › Games: the library folder and the folders it includes, the data folder and what takes how much (storage.mjs),
+// which emulator plays each system, installing one.
 import { html } from '/vendor/htm-preact.mjs';
 import { copy } from '../../lib/ui.mjs';
 import { Icon } from '../../lib/icons.mjs';
 import { t } from '../../lib/i18n.mjs';
 import { api } from '../../lib/api.mjs';
 import { Item, Group } from './parts.mjs';
+import { DataFolderSetting, StorageSetting } from './storage.mjs';
 
 const SYSTEMS = [['gb', 'Game Boy'], ['gbc', 'Game Boy Color'], ['gba', 'Game Boy Advance'], ['nds', 'Nintendo DS'], ['3ds', 'Nintendo 3DS']];
 /** Systems the built-in player runs only with an extra part: 3DS needs souldew's 3DS host (status.ctr). */
@@ -23,6 +25,10 @@ export function GamesSection({ cfg, status, save, library, folders, install, bus
           if (paths?.[0]) await folders({ add: paths[0] });
         }}><${Icon} name="plus" size=${14} />${t('set.addFolder', 'Include a folder')}</button></div>`}
       </div><//>
+    <//>
+    <${Group} title=${t('set.storeTitle', 'Storage')} note=${t('set.storeText', 'Everything souldew keeps – your runs, saves, library and settings – lives in its data folder. Put it on another drive when this one gets full.')}>
+      <${Item} id="data-folder"><${DataFolderSetting} toast=${toast} /><//>
+      <${Item} id="storage"><${StorageSetting} toast=${toast} /><//>
     <//>
     <${Group} title=${t('set.emulators', 'Emulators')} note=${t('set.emuText', 'The built-in emulator plays every system up to the Nintendo 3DS and has the best live sync. 3DS games can also run in Azahar (for example when a graphics card can’t run the built-in 3DS player). External emulators are optional otherwise.')}>
       <${Item} id="emulator-for">

@@ -18,9 +18,15 @@ export const BUTTONS = [
   // 3DS only, no joypad button (no ejs): held, the Circle Pad goes only part of the way – a key gives full tilt, and
   // some games walk slowly on a light tilt (Omega Ruby / Alpha Sapphire sneak). shared/ctrinput.mjs CTR_SNEAK_TILT.
   { id: 'sneak', keyCode: 67, key: 'c', systems: ['3ds'] },
+  // 3DS only, no joypad button: the Circle Pad on keys of its own (ticket #69) – no keys by default. Without them the
+  // direction keys tilt it too where the game walks with it (Sun / Moon, Ultra Sun / Ultra Moon), not in X / Y and Omega
+  // Ruby / Alpha Sapphire, which walk with the D-pad (the Circle Pad runs / skates there). shared/ctrinput.mjs
+  ...['up', 'down', 'left', 'right'].map((d) => ({ id: `stick${d[0].toUpperCase()}${d.slice(1)}`, stick: d, systems: ['3ds'] })),
 ];
-/** A button of the console's joypad (EmulatorJS / RetroArch index) – not the 3DS half tilt. */
+/** A button of the console's joypad (EmulatorJS / RetroArch index) – not the 3DS half tilt or Circle Pad keys. */
 export const isJoypad = (b) => Number.isInteger(b?.ejs);
+/** The 3DS Circle Pad's own keys, up / down / left / right (keyboard only – a controller has its stick). */
+export const STICK_BUTTONS = BUTTONS.filter((b) => b.stick);
 
 const NAMED = { 8: 'Backspace', 13: 'Enter', 32: 'Space', 33: 'Page ↑', 34: 'Page ↓', 35: 'End', 36: 'Home', 37: '←', 38: '↑', 39: '→', 40: '↓',
   45: 'Insert', 46: 'Delete', 106: 'Num *', 107: 'Num +', 109: 'Num -', 110: 'Num ,', 111: 'Num /' };
@@ -101,14 +107,14 @@ export function keyFor(code, lay = current) {
 /** A preset as bindings on a layout. */
 export function presetMap(id, lay = current) {
   const p = PRESETS.find((x) => x.id === id) || PRESETS[0];
-  return Object.fromEntries(BUTTONS.map((b) => [b.id, keyFor(p.keys[b.id], lay) || keyFor(p.keys[b.id], tableLayout('qwerty'))]));
+  return Object.fromEntries(BUTTONS.map((b) => [b.id, p.keys[b.id] ? keyFor(p.keys[b.id], lay) || keyFor(p.keys[b.id], tableLayout('qwerty')) : null]));
 }
 
 /** Which preset the saved mapping is, on this layout – null = custom. No saved mapping = the default preset. */
 export function activePreset(saved, lay = current) {
   if (!saved) return PRESETS[0].id;
   const m = resolve(saved, lay);
-  return PRESETS.find((p) => { const pm = presetMap(p.id, lay); return BUTTONS.every((b) => m[b.id]?.keyCode === pm[b.id].keyCode); })?.id || null;
+  return PRESETS.find((p) => { const pm = presetMap(p.id, lay); return BUTTONS.every((b) => m[b.id]?.keyCode === pm[b.id]?.keyCode); })?.id || null;
 }
 
 // A stored binding as it works on the layout in use: once the real layout is known, the physical key decides
@@ -171,7 +177,7 @@ export function resolve(saved, lay = current) {
     }
     const s = live(saved?.[b.id], lay);
     let v = s && Number.isInteger(s.keyCode) && bindable(s.keyCode) && !used.has(s.keyCode) ? s : null;
-    if (!v && !used.has(def[b.id].keyCode) && (isJoypad(b) || !chosen.has(def[b.id].keyCode))) v = def[b.id];
+    if (!v && def[b.id] && !used.has(def[b.id].keyCode) && (isJoypad(b) || !chosen.has(def[b.id].keyCode))) v = def[b.id];
     if (v) used.add(v.keyCode);
     out[b.id] = v ? { keyCode: v.keyCode, key: v.key || '', ...(v.code ? { code: v.code } : {}) } : null;
   }
@@ -497,7 +503,7 @@ export function padMap(pads) {
   const preset = PAD_PRESETS.find((p) => p.id === pads?.preset) || PAD_PRESETS[0];
   const out = {};
   const used = new Set();
-  for (const b of BUTTONS) {
+  for (const b of BUTTONS.filter((x) => !x.stick)) {
     const want = pads?.map?.[b.id];
     if (want === PAD_NONE) {
       out[b.id] = '';
