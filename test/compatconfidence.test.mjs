@@ -67,8 +67,10 @@ test('findEntry, Game Boy: another language is a relative of the English entry t
   assert.equal(gbHeaderFacts(new Uint8Array(0x200)), null);
 });
 
-test('findEntry: Gen 3 in French/Italian/Spanish/Japanese stays unknown; DS other languages are searched for', () => {
-  for (const code of ['BPEF', 'BPEI', 'BPES', 'BPEJ', 'AXVF', 'AXVS', 'AXVI', 'AXPF', 'AXVJ', 'BPRJ']) assert.equal(findEntry(TABLE, { platform: 'gba', code, title: 'POKEMON' }), null, code);
+test('findEntry: Gen 3 in Japanese stays unknown, French/Italian/Spanish Emerald and Ruby/Sapphire have entries; DS other languages are searched for', () => {
+  for (const code of ['BPEJ', 'AXVJ', 'BPRJ']) assert.equal(findEntry(TABLE, { platform: 'gba', code, title: 'POKEMON' }), null, code);
+  // the other-language Emerald and Ruby/Sapphire share the European tables (the German carts' addresses)
+  for (const [code, id] of [['BPEF', 'emerald_eu'], ['BPEI', 'emerald_eu'], ['BPES', 'emerald_eu'], ['AXVF', 'ruby_eu'], ['AXVS', 'ruby_eu'], ['AXVI', 'ruby_eu'], ['AXPF', 'sapphire_eu']]) assert.equal(findEntry(TABLE, { platform: 'gba', code, title: 'POKEMON' })?.id, id, code);
   // the other-language FireRed/LeafGreen have tables of their own (pokebot-gen3, Ironmon-Tracker)
   assert.equal(findEntry(TABLE, { platform: 'gba', code: 'BPRF' }).id, 'firered_eu');
   // DS: a relative read through the party search, never at the English pointers
@@ -237,7 +239,9 @@ test('featureConfidence: checked where it was seen in this very game, recognised
   assert.equal(fr3('BPRD').party.level, 'verified');
   assert.equal(fr3('BPRF').party.level, 'table');
   assert.equal(fr3('BPRF').location.level, 'derived', 'the place names from the ROM');
-  assert.deepEqual(fr3('BPEF').party, { level: 'off', why: 'noEntry' });
+  assert.equal(fr3('BPEF').party.level, 'table', 'French Emerald: emerald_eu, never played in French');
+  assert.equal(fr3('BPEF').location.level, 'derived');
+  assert.deepEqual(fr3('BPEJ').party, { level: 'off', why: 'noEntry' });
   // DS: another language found by the party search – derived, never checked
   const hg = (code) => featureConfidence({ header: { system: 'nds', code, title: 'POKEMON HG' }, vanilla: true, data: { gen: 4 }, types: null, caps: null }, TABLE, { verified: VERIFIED, curatedCaps: true });
   assert.equal(hg('IPKE').party.level, 'verified');
